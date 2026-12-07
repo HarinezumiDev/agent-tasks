@@ -92,11 +92,10 @@ pub async fn overview(
     .fetch_all(&state.pool)
     .await?;
 
-    let agent_rows = sqlx::query_as::<_, AgentRow>(&format!(
-        "{AGENT_SELECT} ORDER BY a.created_at DESC"
-    ))
-    .fetch_all(&state.pool)
-    .await?;
+    let agent_rows =
+        sqlx::query_as::<_, AgentRow>(&format!("{AGENT_SELECT} ORDER BY a.created_at DESC"))
+            .fetch_all(&state.pool)
+            .await?;
     let agents: Vec<Agent> = agent_rows.into_iter().map(Agent::from).collect();
 
     let activities = sqlx::query_as::<_, Activity>(
@@ -109,8 +108,10 @@ pub async fn overview(
     let instance_name = get_setting(&state.pool, "instance_name")
         .await
         .unwrap_or_else(|| "Agent Tasks".to_string());
-    let allow_agent_task_creation =
-        get_setting(&state.pool, "allow_agent_task_creation").await.as_deref() != Some("false");
+    let allow_agent_task_creation = get_setting(&state.pool, "allow_agent_task_creation")
+        .await
+        .as_deref()
+        != Some("false");
 
     Ok(Json(json!({
         "stats": {
@@ -202,7 +203,9 @@ pub async fn update_user(
     let next_active = body.is_active.unwrap_or(target.is_active);
 
     if target.id == admin.id && (next_role != "admin" || !next_active) {
-        return Err(AppError::bad_request("You cannot deactivate or demote yourself"));
+        return Err(AppError::bad_request(
+            "You cannot deactivate or demote yourself",
+        ));
     }
 
     if target.role == "admin" && (next_role != "admin" || !next_active) {
@@ -213,7 +216,9 @@ pub async fn update_user(
         .fetch_one(&state.pool)
         .await?;
         if admins == 0 {
-            return Err(AppError::conflict("At least one active administrator is required"));
+            return Err(AppError::conflict(
+                "At least one active administrator is required",
+            ));
         }
     }
 
@@ -299,12 +304,11 @@ pub async fn create_agent(
     if project.is_none() {
         return Err(AppError::not_found("Project not found"));
     }
-    let owner: Option<String> = sqlx::query_scalar(
-        "SELECT id FROM users WHERE id = ? AND is_active = 1",
-    )
-    .bind(&body.owner_id)
-    .fetch_optional(&state.pool)
-    .await?;
+    let owner: Option<String> =
+        sqlx::query_scalar("SELECT id FROM users WHERE id = ? AND is_active = 1")
+            .bind(&body.owner_id)
+            .fetch_optional(&state.pool)
+            .await?;
     if owner.is_none() {
         return Err(AppError::not_found("Owner user not found"));
     }

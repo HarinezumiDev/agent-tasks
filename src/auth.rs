@@ -60,11 +60,7 @@ pub fn token_prefix(token: &str) -> String {
     format!("{visible}...")
 }
 
-pub async fn authenticate(
-    pool: &SqlitePool,
-    username: &str,
-    password: &str,
-) -> AppResult<User> {
+pub async fn authenticate(pool: &SqlitePool, username: &str, password: &str) -> AppResult<User> {
     let row = sqlx::query_as::<_, UserWithPassword>(
         "SELECT id, password_hash, is_active FROM users WHERE lower(username) = lower(?)",
     )
@@ -202,13 +198,12 @@ pub async fn project_role(
         return Ok(Some("owner".to_string()));
     }
 
-    let member: Option<String> = sqlx::query_scalar(
-        "SELECT role FROM project_members WHERE project_id = ? AND user_id = ?",
-    )
-    .bind(project_id)
-    .bind(&user.id)
-    .fetch_optional(pool)
-    .await?;
+    let member: Option<String> =
+        sqlx::query_scalar("SELECT role FROM project_members WHERE project_id = ? AND user_id = ?")
+            .bind(project_id)
+            .bind(&user.id)
+            .fetch_optional(pool)
+            .await?;
 
     Ok(member)
 }

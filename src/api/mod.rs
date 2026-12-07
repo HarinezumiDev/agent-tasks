@@ -26,26 +26,17 @@ pub fn router() -> Router<AppState> {
                 .patch(projects::update_project)
                 .delete(projects::delete_project),
         )
-        .route(
-            "/projects/{id}/members",
-            post(projects::add_member),
-        )
+        .route("/projects/{id}/members", post(projects::add_member))
         .route(
             "/projects/{id}/members/{user_id}",
             axum::routing::delete(projects::remove_member),
         )
-        .route(
-            "/projects/{id}/lists",
-            post(projects::create_list),
-        )
+        .route("/projects/{id}/lists", post(projects::create_list))
         .route(
             "/lists/{id}",
             patch(projects::update_list).delete(projects::delete_list),
         )
-        .route(
-            "/projects/{id}/tasks",
-            post(tasks::create_task),
-        )
+        .route("/projects/{id}/tasks", post(tasks::create_task))
         .route(
             "/tasks/{id}",
             get(tasks::get_task)
@@ -63,7 +54,10 @@ pub fn router() -> Router<AppState> {
             "/notifications/settings",
             put(notifications::update_settings),
         )
-        .route("/projects/{id}/agents", get(agents::list_agents).post(agents::create_agent))
+        .route(
+            "/projects/{id}/agents",
+            get(agents::list_agents).post(agents::create_agent),
+        )
         .route(
             "/agents/{id}",
             patch(agents::update_agent).delete(agents::revoke_agent),

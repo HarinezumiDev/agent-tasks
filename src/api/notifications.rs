@@ -17,14 +17,15 @@ pub async fn list_notifications(
     .bind(&user.id)
     .fetch_all(&state.pool)
     .await?;
-    let unread: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0",
-    )
-    .bind(&user.id)
-    .fetch_one(&state.pool)
-    .await
-    .unwrap_or(0);
-    Ok(Json(json!({ "notifications": notifications, "unread": unread })))
+    let unread: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0")
+            .bind(&user.id)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap_or(0);
+    Ok(Json(
+        json!({ "notifications": notifications, "unread": unread }),
+    ))
 }
 
 pub async fn mark_read(

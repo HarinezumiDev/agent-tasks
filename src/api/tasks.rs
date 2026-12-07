@@ -6,9 +6,8 @@ use std::collections::HashMap;
 use crate::auth::{require_project_access, AuthUser};
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    AnswerQuestionRequest, Comment, CreateCommentRequest, CreateQuestionRequest,
-    CreateTaskRequest, MoveTaskRequest, Question, QuestionWithTask, Task, TaskRow,
-    UpdateTaskRequest,
+    AnswerQuestionRequest, Comment, CreateCommentRequest, CreateQuestionRequest, CreateTaskRequest,
+    MoveTaskRequest, Question, QuestionWithTask, Task, TaskRow, UpdateTaskRequest,
 };
 use crate::notify::{add_activity, notify_project, notify_user};
 use crate::state::AppState;
@@ -26,10 +25,7 @@ LEFT JOIN users u ON u.id = t.assignee_id
 LEFT JOIN agents ag ON ag.id = t.assignee_agent_id
 LEFT JOIN users cu ON cu.id = t.created_by"#;
 
-pub async fn tasks_for_project(
-    pool: &sqlx::SqlitePool,
-    project_id: &str,
-) -> AppResult<Vec<Task>> {
+pub async fn tasks_for_project(pool: &sqlx::SqlitePool, project_id: &str) -> AppResult<Vec<Task>> {
     let sql = format!("{TASK_SELECT} WHERE t.project_id = ? ORDER BY t.position, t.created_at");
     let rows = sqlx::query_as::<_, TaskRow>(&sql)
         .bind(project_id)
@@ -48,10 +44,7 @@ pub async fn task_row(pool: &sqlx::SqlitePool, task_id: &str) -> AppResult<Task>
     Ok(Task::from(row))
 }
 
-async fn list_info(
-    pool: &sqlx::SqlitePool,
-    list_id: &str,
-) -> AppResult<(String, String, String)> {
+async fn list_info(pool: &sqlx::SqlitePool, list_id: &str) -> AppResult<(String, String, String)> {
     sqlx::query_as::<_, (String, String, String)>(
         "SELECT id, project_id, kind FROM lists WHERE id = ?",
     )
@@ -89,7 +82,9 @@ async fn normalize_member_id(
     user_id: &str,
 ) -> AppResult<String> {
     if !project_has_user(pool, project_id, user_id).await? {
-        return Err(AppError::bad_request("That user is not a member of this project"));
+        return Err(AppError::bad_request(
+            "That user is not a member of this project",
+        ));
     }
     Ok(user_id.to_string())
 }
@@ -107,7 +102,9 @@ async fn normalize_agent_id(
     .fetch_one(pool)
     .await?;
     if count == 0 {
-        return Err(AppError::bad_request("That agent does not belong to this project"));
+        return Err(AppError::bad_request(
+            "That agent does not belong to this project",
+        ));
     }
     Ok(agent_id.to_string())
 }
@@ -386,7 +383,9 @@ pub async fn move_task_internal(
     let current = list_info(pool, &task.list_id).await?;
     let target = list_info(pool, target_list_id).await?;
     if target.1 != task.project_id {
-        return Err(AppError::bad_request("Target list belongs to another project"));
+        return Err(AppError::bad_request(
+            "Target list belongs to another project",
+        ));
     }
 
     let mut previous_list_id = task.previous_list_id.clone();
@@ -462,7 +461,9 @@ pub async fn delete_task(
     let task = task_row(&state.pool, &id).await?;
     let role = require_project_access(&state.pool, &task.project_id, &user).await?;
     if role == "member" && task.created_by.as_deref() != Some(user.id.as_str()) {
-        return Err(AppError::forbidden("Only the task creator, project owner or admin can delete this task"));
+        return Err(AppError::forbidden(
+            "Only the task creator, project owner or admin can delete this task",
+        ));
     }
     sqlx::query("DELETE FROM tasks WHERE id = ?")
         .bind(&id)
@@ -525,7 +526,11 @@ pub async fn add_comment(
         Some(&user.id),
         "task",
         &format!("New comment on {}", task.title),
-        &format!("{}: {}", user.display_name, crate::util::truncate(text, 140)),
+        &format!(
+            "{}: {}",
+            user.display_name,
+            crate::util::truncate(text, 140)
+        ),
         &format!("#/tasks/{id}"),
     )
     .await;
@@ -605,7 +610,10 @@ pub async fn list_questions(
     AuthUser(user): AuthUser,
     Query(params): Query<HashMap<String, String>>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let status = params.get("status").cloned().unwrap_or_else(|| "open".to_string());
+    let status = params
+        .get("status")
+        .cloned()
+        .unwrap_or_else(|| "open".to_string());
     let project_filter = params.get("project_id").cloned();
 
     let rows = sqlx::query_as::<_, QuestionWithTask>(
@@ -650,7 +658,9 @@ pub async fn answer_question(
     .ok_or_else(|| AppError::not_found("Question not found"))?;
     require_project_access(&state.pool, &question.project_id, &user).await?;
     if question.status == "answered" {
-        return Err(AppError::conflict("This question has already been answered"));
+        return Err(AppError::conflict(
+            "This question has already been answered",
+        ));
     }
     let answer = body.answer.trim();
     if answer.is_empty() {
@@ -667,11 +677,10 @@ pub async fn answer_question(
     .execute(&state.pool)
     .await?;
 
-    let task_title: Option<String> =
-        sqlx::query_scalar("SELECT title FROM tasks WHERE id = ?")
-            .bind(&question.task_id)
-            .fetch_optional(&state.pool)
-            .await?;
+    let task_title: Option<String> = sqlx::query_scalar("SELECT title FROM tasks WHERE id = ?")
+        .bind(&question.task_id)
+        .fetch_optional(&state.pool)
+        .await?;
 
     add_activity(
         &state.pool,

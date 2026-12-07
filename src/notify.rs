@@ -58,11 +58,7 @@ pub async fn notify_user(
     }
 }
 
-async fn project_recipients(
-    pool: &SqlitePool,
-    project_id: &str,
-    kind: &str,
-) -> Vec<String> {
+async fn project_recipients(pool: &SqlitePool, project_id: &str, kind: &str) -> Vec<String> {
     let flag = if kind == "question" {
         "u.notify_questions"
     } else {

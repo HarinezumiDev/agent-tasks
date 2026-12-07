@@ -68,7 +68,10 @@ pub async fn handle(
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tool_definitions() })),
         "tools/call" => {
-            let name = params.get("name").and_then(|v| v.as_str()).unwrap_or_default();
+            let name = params
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
             let args = params
                 .get("arguments")
                 .cloned()
@@ -333,7 +336,11 @@ fn need(condition: bool, message: &str) -> AppResult<()> {
     }
 }
 
-async fn ensure_task(pool: &sqlx::SqlitePool, agent: &AgentIdentity, task_id: &str) -> AppResult<Task> {
+async fn ensure_task(
+    pool: &sqlx::SqlitePool,
+    agent: &AgentIdentity,
+    task_id: &str,
+) -> AppResult<Task> {
     let task = task_row(pool, task_id).await?;
     if task.project_id != agent.project_id {
         return Err(AppError::not_found("Task not found in your project"));
@@ -379,10 +386,16 @@ async fn find_list(
             .map(|l| l.id.clone())
             .ok_or_else(|| AppError::not_found(format!("No list of kind {kind}")));
     }
-    Err(AppError::bad_request("list_id, list_name or list kind is required"))
+    Err(AppError::bad_request(
+        "list_id, list_name or list kind is required",
+    ))
 }
 
-async fn in_progress_list(pool: &sqlx::SqlitePool, project_id: &str, current: &str) -> AppResult<String> {
+async fn in_progress_list(
+    pool: &sqlx::SqlitePool,
+    project_id: &str,
+    current: &str,
+) -> AppResult<String> {
     let all = lists(pool, project_id).await?;
     if let Some(list) = all
         .iter()
@@ -397,11 +410,7 @@ async fn in_progress_list(pool: &sqlx::SqlitePool, project_id: &str, current: &s
         .ok_or_else(|| AppError::bad_request("Project has no normal list"))
 }
 
-async fn claim(
-    pool: &sqlx::SqlitePool,
-    agent: &AgentIdentity,
-    task: &Task,
-) -> AppResult<Value> {
+async fn claim(pool: &sqlx::SqlitePool, agent: &AgentIdentity, task: &Task) -> AppResult<Value> {
     let perms = agent.perms();
     need(perms.move_tasks, "Your token does not allow moving tasks")?;
     sqlx::query("UPDATE tasks SET assignee_agent_id = ?, updated_at = ? WHERE id = ?")
@@ -541,8 +550,8 @@ async fn dispatch(
         }
         "get_task" => {
             need(perms.read, "Your token does not allow reading")?;
-            let task_id = arg(args, "task_id")
-                .ok_or_else(|| AppError::bad_request("task_id is required"))?;
+            let task_id =
+                arg(args, "task_id").ok_or_else(|| AppError::bad_request("task_id is required"))?;
             let task = ensure_task(pool, agent, task_id).await?;
             let comments = sqlx::query_as::<_, Comment>(
                 "SELECT id, task_id, author_type, author_id, author_name, body, created_at FROM comments WHERE task_id = ? ORDER BY created_at",
@@ -577,17 +586,22 @@ async fn dispatch(
             });
             // Prefer earlier lists (Backlog), then position.
             tasks.sort_by(|a, b| {
-                let a_pos = all_lists.iter().position(|l| l.id == a.list_id).unwrap_or(0);
-                let b_pos = all_lists.iter().position(|l| l.id == b.list_id).unwrap_or(0);
+                let a_pos = all_lists
+                    .iter()
+                    .position(|l| l.id == a.list_id)
+                    .unwrap_or(0);
+                let b_pos = all_lists
+                    .iter()
+                    .position(|l| l.id == b.list_id)
+                    .unwrap_or(0);
                 a_pos.cmp(&b_pos).then(a.position.total_cmp(&b.position))
             });
             let Some(task) = tasks.into_iter().next() else {
-                return Ok(json!({ "task": null, "message": "No available tasks in normal lists." }));
+                return Ok(
+                    json!({ "task": null, "message": "No available tasks in normal lists." }),
+                );
             };
-            let claim_it = args
-                .get("claim")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true);
+            let claim_it = args.get("claim").and_then(|v| v.as_bool()).unwrap_or(true);
             if claim_it {
                 let value = claim(pool, agent, &task).await?;
                 Ok(json!({ "task": value, "claimed": true }))
@@ -596,16 +610,16 @@ async fn dispatch(
             }
         }
         "claim_task" => {
-            let task_id = arg(args, "task_id")
-                .ok_or_else(|| AppError::bad_request("task_id is required"))?;
+            let task_id =
+                arg(args, "task_id").ok_or_else(|| AppError::bad_request("task_id is required"))?;
             let task = ensure_task(pool, agent, task_id).await?;
             let value = claim(pool, agent, &task).await?;
             Ok(json!({ "task": value }))
         }
         "move_task" => {
             need(perms.move_tasks, "Your token does not allow moving tasks")?;
-            let task_id = arg(args, "task_id")
-                .ok_or_else(|| AppError::bad_request("task_id is required"))?;
+            let task_id =
+                arg(args, "task_id").ok_or_else(|| AppError::bad_request("task_id is required"))?;
             let task = ensure_task(pool, agent, task_id).await?;
             let target = find_list(
                 pool,
@@ -629,8 +643,8 @@ async fn dispatch(
         }
         "block_task" => {
             need(perms.move_tasks, "Your token does not allow moving tasks")?;
-            let task_id = arg(args, "task_id")
-                .ok_or_else(|| AppError::bad_request("task_id is required"))?;
+            let task_id =
+                arg(args, "task_id").ok_or_else(|| AppError::bad_request("task_id is required"))?;
             let reason = arg(args, "reason")
                 .map(str::trim)
                 .filter(|v| !v.is_empty())
@@ -655,13 +669,15 @@ async fn dispatch(
                 Some(Value::String(value)) if !value.trim().is_empty() => vec![value.clone()],
                 _ => Vec::new(),
             };
-            sqlx::query("UPDATE tasks SET blocked_reason = ?, blocked_by = ?, updated_at = ? WHERE id = ?")
-                .bind(reason)
-                .bind(serde_json::to_string(&blocked_by).unwrap_or_else(|_| "[]".into()))
-                .bind(now_iso())
-                .bind(&task.id)
-                .execute(pool)
-                .await?;
+            sqlx::query(
+                "UPDATE tasks SET blocked_reason = ?, blocked_by = ?, updated_at = ? WHERE id = ?",
+            )
+            .bind(reason)
+            .bind(serde_json::to_string(&blocked_by).unwrap_or_else(|_| "[]".into()))
+            .bind(now_iso())
+            .bind(&task.id)
+            .execute(pool)
+            .await?;
             add_activity(
                 pool,
                 &agent.project_id,
@@ -684,12 +700,14 @@ async fn dispatch(
             )
             .await;
             let updated = task_row(pool, &task.id).await?;
-            Ok(json!({ "task": task_json(pool, &updated).await?, "previous_list_id": moved.previous_list_id }))
+            Ok(
+                json!({ "task": task_json(pool, &updated).await?, "previous_list_id": moved.previous_list_id }),
+            )
         }
         "unblock_task" => {
             need(perms.move_tasks, "Your token does not allow moving tasks")?;
-            let task_id = arg(args, "task_id")
-                .ok_or_else(|| AppError::bad_request("task_id is required"))?;
+            let task_id =
+                arg(args, "task_id").ok_or_else(|| AppError::bad_request("task_id is required"))?;
             let task = ensure_task(pool, agent, task_id).await?;
             let target = if arg(args, "list_id").is_some() || arg(args, "list_name").is_some() {
                 find_list(
@@ -718,9 +736,12 @@ async fn dispatch(
             Ok(json!({ "task": task_json(pool, &moved).await? }))
         }
         "complete_task" => {
-            need(perms.complete_tasks, "Your token does not allow completing tasks")?;
-            let task_id = arg(args, "task_id")
-                .ok_or_else(|| AppError::bad_request("task_id is required"))?;
+            need(
+                perms.complete_tasks,
+                "Your token does not allow completing tasks",
+            )?;
+            let task_id =
+                arg(args, "task_id").ok_or_else(|| AppError::bad_request("task_id is required"))?;
             let task = ensure_task(pool, agent, task_id).await?;
             let target = find_list(pool, &agent.project_id, None, None, Some("done")).await?;
             let moved = move_task_internal(
@@ -737,8 +758,8 @@ async fn dispatch(
         }
         "update_task" => {
             need(perms.edit_tasks, "Your token does not allow editing tasks")?;
-            let task_id = arg(args, "task_id")
-                .ok_or_else(|| AppError::bad_request("task_id is required"))?;
+            let task_id =
+                arg(args, "task_id").ok_or_else(|| AppError::bad_request("task_id is required"))?;
             let task = ensure_task(pool, agent, task_id).await?;
             if let Some(title) = arg(args, "title") {
                 let title = title.trim();
@@ -784,8 +805,8 @@ async fn dispatch(
         }
         "add_comment" => {
             need(perms.comment, "Your token does not allow commenting")?;
-            let task_id = arg(args, "task_id")
-                .ok_or_else(|| AppError::bad_request("task_id is required"))?;
+            let task_id =
+                arg(args, "task_id").ok_or_else(|| AppError::bad_request("task_id is required"))?;
             let body = arg(args, "body")
                 .map(str::trim)
                 .filter(|v| !v.is_empty())
@@ -827,9 +848,12 @@ async fn dispatch(
             Ok(json!({ "ok": true, "comment_id": id }))
         }
         "ask_question" => {
-            need(perms.ask_questions, "Your token does not allow asking questions")?;
-            let task_id = arg(args, "task_id")
-                .ok_or_else(|| AppError::bad_request("task_id is required"))?;
+            need(
+                perms.ask_questions,
+                "Your token does not allow asking questions",
+            )?;
+            let task_id =
+                arg(args, "task_id").ok_or_else(|| AppError::bad_request("task_id is required"))?;
             let body = arg(args, "body")
                 .map(str::trim)
                 .filter(|v| !v.is_empty())
@@ -870,7 +894,9 @@ async fn dispatch(
                 &format!("#/tasks/{}", task.id),
             )
             .await;
-            Ok(json!({ "question_id": id, "message": "Question sent. Block the task and wait for the answer." }))
+            Ok(
+                json!({ "question_id": id, "message": "Question sent. Block the task and wait for the answer." }),
+            )
         }
         "list_questions" => {
             need(perms.read, "Your token does not allow reading")?;
@@ -895,12 +921,18 @@ async fn dispatch(
             Ok(json!({ "questions": rows }))
         }
         "create_task" => {
-            need(perms.create_tasks, "Your token does not allow creating tasks")?;
+            need(
+                perms.create_tasks,
+                "Your token does not allow creating tasks",
+            )?;
             let allowed = get_setting(pool, "allow_agent_task_creation")
                 .await
                 .as_deref()
                 != Some("false");
-            need(allowed, "Agent task creation is disabled by the administrator")?;
+            need(
+                allowed,
+                "Agent task creation is disabled by the administrator",
+            )?;
             let title = arg(args, "title")
                 .map(str::trim)
                 .filter(|v| !v.is_empty())
@@ -948,9 +980,12 @@ async fn dispatch(
             Ok(json!({ "task": task_json(pool, &task).await? }))
         }
         "delete_task" => {
-            need(perms.delete_tasks, "Your token does not allow deleting tasks")?;
-            let task_id = arg(args, "task_id")
-                .ok_or_else(|| AppError::bad_request("task_id is required"))?;
+            need(
+                perms.delete_tasks,
+                "Your token does not allow deleting tasks",
+            )?;
+            let task_id =
+                arg(args, "task_id").ok_or_else(|| AppError::bad_request("task_id is required"))?;
             let task = ensure_task(pool, agent, task_id).await?;
             sqlx::query("DELETE FROM tasks WHERE id = ?")
                 .bind(&task.id)

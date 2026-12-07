@@ -3,11 +3,12 @@ use axum::http::HeaderMap;
 use axum::Json;
 use serde_json::json;
 
-use crate::auth::{random_token, require_project_access, require_project_manage, token_hash, token_prefix, AuthUser};
-use crate::error::{AppError, AppResult};
-use crate::models::{
-    Agent, AgentPermissions, AgentRow, CreateAgentRequest, UpdateAgentRequest,
+use crate::auth::{
+    random_token, require_project_access, require_project_manage, token_hash, token_prefix,
+    AuthUser,
 };
+use crate::error::{AppError, AppResult};
+use crate::models::{Agent, AgentPermissions, AgentRow, CreateAgentRequest, UpdateAgentRequest};
 use crate::state::AppState;
 use crate::util::{now_iso, short_id};
 

@@ -3,9 +3,7 @@ use axum::Json;
 use serde::Serialize;
 use serde_json::json;
 
-use crate::auth::{
-    require_project_access, require_project_manage, AuthUser,
-};
+use crate::auth::{require_project_access, require_project_manage, AuthUser};
 use crate::error::{AppError, AppResult};
 use crate::models::{
     AddMemberRequest, CreateListRequest, CreateProjectRequest, List, Member, ProjectSummary,
@@ -292,7 +290,9 @@ pub async fn add_member(
     )
     .await;
 
-    Ok(Json(json!({ "ok": true, "member": { "id": member.0, "username": member.1, "display_name": member.2 } })))
+    Ok(Json(
+        json!({ "ok": true, "member": { "id": member.0, "username": member.1, "display_name": member.2 } }),
+    ))
 }
 
 pub async fn remove_member(
@@ -344,10 +344,11 @@ pub async fn create_list(
             ));
         }
     }
-    let max: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(position), -1) FROM lists WHERE project_id = ?")
-        .bind(&id)
-        .fetch_one(&state.pool)
-        .await?;
+    let max: i64 =
+        sqlx::query_scalar("SELECT COALESCE(MAX(position), -1) FROM lists WHERE project_id = ?")
+            .bind(&id)
+            .fetch_one(&state.pool)
+            .await?;
     let list_id = short_id("lst");
     sqlx::query(
         "INSERT INTO lists(id, project_id, name, position, kind, created_at) VALUES(?, ?, ?, ?, ?, ?)",
@@ -369,10 +370,11 @@ pub async fn update_list(
     Path(id): Path<String>,
     Json(body): Json<UpdateListRequest>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let project_id: Option<String> = sqlx::query_scalar("SELECT project_id FROM lists WHERE id = ?")
-        .bind(&id)
-        .fetch_optional(&state.pool)
-        .await?;
+    let project_id: Option<String> =
+        sqlx::query_scalar("SELECT project_id FROM lists WHERE id = ?")
+            .bind(&id)
+            .fetch_optional(&state.pool)
+            .await?;
     let project_id = project_id.ok_or_else(|| AppError::not_found("List not found"))?;
     require_project_access(&state.pool, &project_id, &user).await?;
 
@@ -427,13 +429,12 @@ pub async fn delete_list(
     AuthUser(user): AuthUser,
     Path(id): Path<String>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let row = sqlx::query_as::<_, (String, String)>(
-        "SELECT project_id, kind FROM lists WHERE id = ?",
-    )
-    .bind(&id)
-    .fetch_optional(&state.pool)
-    .await?
-    .ok_or_else(|| AppError::not_found("List not found"))?;
+    let row =
+        sqlx::query_as::<_, (String, String)>("SELECT project_id, kind FROM lists WHERE id = ?")
+            .bind(&id)
+            .fetch_optional(&state.pool)
+            .await?
+            .ok_or_else(|| AppError::not_found("List not found"))?;
     require_project_manage(&state.pool, &row.0, &user).await?;
     if row.1 != "normal" {
         return Err(AppError::conflict(

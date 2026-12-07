@@ -25,10 +25,7 @@ pub async fn login(
     Ok((jar.add(cookie), Json(json!({ "user": user }))))
 }
 
-pub async fn logout(
-    State(state): State<AppState>,
-    jar: CookieJar,
-) -> AppResult<impl IntoResponse> {
+pub async fn logout(State(state): State<AppState>, jar: CookieJar) -> AppResult<impl IntoResponse> {
     if let Some(cookie) = jar.get(SESSION_COOKIE) {
         delete_session(&state.pool, cookie.value()).await?;
     }
@@ -110,13 +107,12 @@ pub async fn bootstrap(
 ) -> AppResult<Json<serde_json::Value>> {
     let projects = crate::api::projects::summaries_for(&state.pool, &user).await?;
 
-    let unread: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0",
-    )
-    .bind(&user.id)
-    .fetch_one(&state.pool)
-    .await
-    .unwrap_or(0);
+    let unread: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0")
+            .bind(&user.id)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap_or(0);
 
     let open_questions: i64 = sqlx::query_scalar(
         r#"SELECT COUNT(*) FROM questions q JOIN projects p ON p.id = q.project_id
@@ -135,8 +131,10 @@ pub async fn bootstrap(
     let instance_name = get_setting(&state.pool, "instance_name")
         .await
         .unwrap_or_else(|| "Agent Tasks".to_string());
-    let allow_agent_task_creation =
-        get_setting(&state.pool, "allow_agent_task_creation").await.as_deref() != Some("false");
+    let allow_agent_task_creation = get_setting(&state.pool, "allow_agent_task_creation")
+        .await
+        .as_deref()
+        != Some("false");
 
     Ok(Json(json!({
         "user": user,
