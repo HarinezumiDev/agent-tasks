@@ -14,6 +14,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use rust_embed::RustEmbed;
+use sha2::Digest;
 use sqlx::SqlitePool;
 use tower_http::compression::CompressionLayer;
 use tower_http::trace::TraceLayer;
@@ -26,23 +27,45 @@ use crate::util::now_iso;
 #[folder = "assets/"]
 struct Assets;
 
+fn index_response() -> Response {
+    let Some(index) = Assets::get("index.html") else {
+        return (StatusCode::NOT_FOUND, "Not found").into_response();
+    };
+
+    // Content-hash query strings keep CDN and browser caches fresh after a deploy.
+    let mut html = String::from_utf8_lossy(&index.data).into_owned();
+    for name in ["app.js", "styles.css"] {
+        if let Some(asset) = Assets::get(name) {
+            let digest = sha2::Sha256::digest(&asset.data);
+            let version = hex::encode(&digest[..6]);
+            html = html.replace(&format!("/{name}"), &format!("/{name}?v={version}"));
+        }
+    }
+
+    (
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        html,
+    )
+        .into_response()
+}
+
 async fn static_handler(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
     let path = if path.is_empty() { "index.html" } else { path };
+
+    if path == "index.html" {
+        return index_response();
+    }
 
     if let Some(asset) = Assets::get(path) {
         let mime = mime_guess::from_path(path).first_or_octet_stream();
         return (
             [
                 (header::CONTENT_TYPE, mime.as_ref()),
-                (
-                    header::CACHE_CONTROL,
-                    if path == "index.html" {
-                        "no-cache"
-                    } else {
-                        "public, max-age=3600"
-                    },
-                ),
+                (header::CACHE_CONTROL, "public, max-age=3600"),
             ],
             asset.data,
         )
@@ -51,16 +74,7 @@ async fn static_handler(uri: Uri) -> Response {
 
     // Client-side routes (hash routing) and unknown non-asset paths get the app.
     if !path.contains('.') {
-        if let Some(index) = Assets::get("index.html") {
-            return (
-                [
-                    (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-                    (header::CACHE_CONTROL, "no-cache"),
-                ],
-                index.data,
-            )
-                .into_response();
-        }
+        return index_response();
     }
 
     (StatusCode::NOT_FOUND, "Not found").into_response()
