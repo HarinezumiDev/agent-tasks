@@ -475,6 +475,7 @@ function taskCard(task, project) {
         ${blocked ? `<span class="card-badge warn">${icon('alert')}</span>` : ''}
       </div>
     </div>
+    ${task.assignee_agent_name ? `<div class="agent-active"><span class="agent-dot"></span><span class="tiny">${esc(task.assignee_agent_name)} working</span></div>` : ''}
   </div>`;
 }
 
@@ -510,6 +511,14 @@ function renderProjectView() {
     </section>`;
   }).join('');
 
+  const activeAgentTasks = project.tasks.filter((t) => t.assignee_agent_name);
+  const agentsByTask = new Map();
+  for (const task of activeAgentTasks) {
+    if (!agentsByTask.has(task.assignee_agent_name)) agentsByTask.set(task.assignee_agent_name, []);
+    agentsByTask.get(task.assignee_agent_name).push(task);
+  }
+  const agentPanel = agentsByTask.size ? `<div class="agent-panel"><div class="agent-panel-head">${icon('bot')} Active agents</div>${[...agentsByTask.entries()].map(([agent, tasks]) => `<div class="agent-row"><div class="agent-info"><div class="avatar agent">${esc(initials(agent))}</div><div><div class="strong">${esc(agent)}</div><div class="tiny faint">${tasks.length} task${tasks.length > 1 ? 's' : ''}</div></div></div><div class="agent-tasks">${tasks.map((t) => `<span class="agent-task" data-action="open-task" data-id="${esc(t.id)}">${esc(t.title)}</span>`).join('')}</div></div>`).join('')}</div>` : '';
+
   const content = `<div class="content">
     <div class="page-head">
       <div>
@@ -526,6 +535,7 @@ function renderProjectView() {
     <div class="board-wrap"><div class="board">${columns}
       <div class="add-column"><button class="btn" type="button" data-action="add-list">${icon('plus')} Add list</button></div>
     </div></div>
+    ${agentPanel}
     <div class="row" style="margin-top:14px;color:var(--faint);font-size:10.5px">
       <span>${icon('bot')} Agents connect per project via MCP and can move work, ask questions and block tasks.</span>
       <span style="margin-left:auto">Updated ${fmtAgo(p.updated_at)}</span>
@@ -672,19 +682,32 @@ function openAgentsModal() {
   const project = state.projectData;
   if (!project) return;
   const canManage = project.role === 'owner' || project.role === 'admin';
-  const rows = project.agents.map((agent) => `<div class="list-item">
+  const agentTaskCounts = new Map();
+  for (const task of project.tasks) {
+    if (task.assignee_agent_name) {
+      const count = agentTaskCounts.get(task.assignee_agent_name) || 0;
+      agentTaskCounts.set(task.assignee_agent_name, count + 1);
+    }
+  }
+  const rows = project.agents.map((agent) => {
+    const assignedCount = agentTaskCounts.get(agent.name) || 0;
+    const isInactive = !agent.last_used_at || (Date.now() - new Date(agent.last_used_at).getTime()) > 10 * 60 * 1000;
+    return `<div class="list-item">
     <div class="avatar agent" style="color:${agent.revoked ? 'var(--red)' : 'var(--accent)'}">${esc(initials(agent.name))}</div>
     <div class="grow">
-      <div class="row"><span class="strong">${esc(agent.name)}</span>${agent.revoked ? '<span class="badge red">revoked</span>' : '<span class="badge green"><span class="dot"></span>active</span>'}</div>
+      <div class="row"><span class="strong">${esc(agent.name)}</span>${agent.revoked ? '<span class="badge red">revoked</span>' : (isInactive ? '<span class="badge orange">inactive</span>' : '<span class="badge green"><span class="dot"></span>active</span>')}</div>
       <div class="tiny faint mono">${esc(agent.token_prefix)} · ${esc(permissionsSummary(agent.permissions))}</div>
       <div class="tiny faint">Last used: ${agent.last_used_at ? fmtAgo(agent.last_used_at) : 'never'}</div>
+      ${assignedCount ? `<div class="tiny" style="color:var(--accent)">${icon('clipboard')}${assignedCount} assigned task${assignedCount > 1 ? 's' : ''}</div>` : ''}
     </div>
     ${canManage ? `<div class="row" style="gap:4px;flex-wrap:wrap;justify-content:flex-end">
       <button class="btn btn-sm" type="button" data-action="edit-agent" data-id="${esc(agent.id)}">${icon('settings')} Permissions</button>
       ${agent.revoked ? '' : `<button class="btn btn-sm" type="button" data-action="rotate-agent-confirm" data-id="${esc(agent.id)}">${icon('key')} New token</button>
+      ${assignedCount && isInactive ? `<button class="btn btn-sm btn-primary" type="button" data-action="start-agent" data-id="${esc(agent.id)}">${icon('play')} Start agent</button>` : ''}
       <button class="btn btn-sm btn-danger" type="button" data-action="revoke-agent" data-id="${esc(agent.id)}">Revoke</button>`}
     </div>` : ''}
-  </div>`).join('');
+  </div>`;
+  }).join('');
 
   openModal(`${modalHead('Agents', project.project.name)}<div class="modal-body col">
     <div class="warn-box">Agents get a scoped token for this project. Create an agent to get a token and download the OpenCode plugin. Tokens are shown only once; use <span class="strong">New token</span> to rotate.</div>
@@ -1027,6 +1050,7 @@ function renderSettingsView() {
           <span><span class="strong">Browser notifications</span><div class="note">Show desktop notifications while the board is open. Requires browser permission.</div></span>
           <span class="switch"><input type="checkbox" name="notify_browser" ${user.notify_browser ? 'checked' : ''} /></span>
         </label>
+        ${'Notification' in window ? `<div class="divider" style="margin:6px 0"></div><div class="row" style="color:var(--muted);font-size:11px"><span>Permission status:</span><span class="strong" style="color:${Notification.permission === 'granted' ? 'var(--green)' : Notification.permission === 'denied' ? 'var(--red)' : 'var(--orange)'}">${Notification.permission}</span></div>` : ''}
         <div class="form-actions"><button class="btn btn-primary" type="submit">Save notifications</button></div>
       </form>
     </div>
@@ -1353,6 +1377,13 @@ async function handleAction(action, dataset) {
       if (state.currentRoute.startsWith('/admin')) await renderAdminView(true);
       else if (state.projectData) { await loadProject(state.projectData.project.id); openAgentsModal(); }
       toast('Agent revoked', 'success');
+      break;
+    }
+    case 'start-agent': {
+      const agent = state.projectData?.agents.find((item) => item.id === dataset.id);
+      if (!agent) return;
+      const pluginCmd = agent.plugin_command || 'next-task';
+      toast(`In OpenCode, run <code>/${pluginCmd}</code> (or <code>/next-task</code> with project filter) to start "${agent.name}"`, 'info', 8000);
       break;
     }
     case 'download-plugin': {

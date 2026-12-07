@@ -226,6 +226,8 @@ pub struct WorkspaceAgent {
     pub created_at: String,
     pub last_used_at: Option<String>,
     pub revoked: bool,
+    pub plugin_command: String,
+    pub plugin_server: String,
 }
 
 impl From<WorkspaceAgentRow> for WorkspaceAgent {
@@ -240,6 +242,8 @@ impl From<WorkspaceAgentRow> for WorkspaceAgent {
             created_at: row.created_at,
             last_used_at: row.last_used_at,
             revoked: row.revoked,
+            plugin_command: "next-task".to_string(),
+            plugin_server: "agent_tasks".to_string(),
         }
     }
 }
@@ -256,11 +260,23 @@ pub struct Agent {
     pub created_at: String,
     pub last_used_at: Option<String>,
     pub revoked: bool,
+    pub plugin_command: String,
+    pub plugin_server: String,
+}
+
+fn project_suffix(project_id: &str) -> String {
+    let alnum: String = project_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    let keep = alnum.len().saturating_sub(6);
+    alnum[keep..].to_string()
 }
 
 impl From<AgentRow> for Agent {
     fn from(row: AgentRow) -> Self {
         let permissions = serde_json::from_str(&row.permissions).unwrap_or_default();
+        let suffix = project_suffix(&row.project_id);
         Self {
             id: row.id,
             project_id: row.project_id,
@@ -272,6 +288,8 @@ impl From<AgentRow> for Agent {
             created_at: row.created_at,
             last_used_at: row.last_used_at,
             revoked: row.revoked,
+            plugin_command: format!("next-task-{}", suffix),
+            plugin_server: format!("agent_tasks_{}", suffix),
         }
     }
 }

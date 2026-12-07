@@ -94,6 +94,12 @@ and can also be used on the same device. Their generated plugins use unique
 names (`agent_tasks_<suffix>` and `/next-task-<suffix>`) so they do not collide
 with a workspace plugin.
 
+### Agent visibility on the board
+
+- **Task cards** show the assigned agent with a green "working" indicator.
+- **Project board sidebar** lists all active agents and their assigned tasks.
+- **Agents modal** shows each agent's assigned task count, activity status, and a **Start agent** button for inactive agents with assigned tasks — click it to get the OpenCode command to run.
+
 The MCP server exposes these tools:
 
 `list_projects`, `project_info`, `list_lists`, `list_tasks`, `get_task`,
@@ -135,6 +141,7 @@ references.
   Revoke a token to cut off a running agent immediately.
 - The generated plugin embeds a token in a file. Keep it out of version control
   and treat it as a secret.
+- **Plugin updates**: When upgrading Agent Tasks, re-download the OpenCode plugin from the UI (Settings → Workspace tokens or Project → Agents) to get new features like `list_projects` and updated command names. The old plugin will still work but won't have new capabilities.
 
 ## Development
 
