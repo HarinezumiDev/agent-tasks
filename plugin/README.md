@@ -23,8 +23,9 @@ project-specific tools, and can call `next_task` without a project id to pick
 work across all accessible projects.
 
 **Plugin update**: Run `/agent-tasks-update` in OpenCode to fetch the latest
-plugin from the server and copy it to clipboard. Paste into your plugin file
-and reload OpenCode.
+plugin from the server. The plugin source code is returned as the command
+output — copy it from the OpenCode UI, paste into your plugin file, and reload
+OpenCode.
 
 ## Project-scoped plugins
 
@@ -45,5 +46,6 @@ The token is tied to one project and a set of permissions managed in the web UI.
 Revoke or rotate it there at any time.
 
 **Plugin update**: Run `/agent-tasks-update` in OpenCode to fetch the latest
-plugin from the server and copy it to clipboard. Paste into your plugin file
-and reload OpenCode.
+plugin from the server. The plugin source code is returned as the command
+output — copy it from the OpenCode UI, paste into your plugin file, and reload
+OpenCode.

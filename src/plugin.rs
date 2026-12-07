@@ -83,7 +83,7 @@ export default Plugin.define({{
 
       editor.add({{
         name: "agent-tasks-update",
-        description: "Fetch the latest Agent Tasks plugin from the server and copy to clipboard",
+        description: "Fetch the latest Agent Tasks plugin from the server",
         execute: async ({{ sessionID, prompt, delivery }}) => {{
           try {{
             const resp = await fetch(`${{BASE_URL}}/api/plugin/update`, {{
@@ -92,23 +92,12 @@ export default Plugin.define({{
             if (!resp.ok) throw new Error(`HTTP ${{resp.status}}`);
             const data = await resp.json();
             if (data.plugin) {{
-              await navigator.clipboard.writeText(data.plugin);
-              await ctx.session.prompt({{
-                ...prompt,
-                sessionID,
-                delivery,
-                text: "✅ Latest plugin copied to clipboard. Paste it into your plugin file and reload OpenCode.",
-              }});
+              return data.plugin;
             }} else {{
               throw new Error("No plugin in response");
             }}
           }} catch (e) {{
-            await ctx.session.prompt({{
-              ...prompt,
-              sessionID,
-              delivery,
-              text: `❌ Failed to update plugin: ${{e.message}}`,
-            }});
+            return `❌ Failed to update plugin: ${{e.message}}`;
           }}
         }},
       }})
@@ -203,7 +192,7 @@ export default Plugin.define({{
 
       editor.add({{
         name: "agent-tasks-update",
-        description: "Fetch the latest Agent Tasks plugin from the server and copy to clipboard",
+        description: "Fetch the latest Agent Tasks plugin from the server",
         execute: async ({{ sessionID, prompt, delivery }}) => {{
           try {{
             const resp = await fetch(`${{BASE_URL}}/api/plugin/update`, {{
@@ -212,23 +201,12 @@ export default Plugin.define({{
             if (!resp.ok) throw new Error(`HTTP ${{resp.status}}`);
             const data = await resp.json();
             if (data.plugin) {{
-              await navigator.clipboard.writeText(data.plugin);
-              await ctx.session.prompt({{
-                ...prompt,
-                sessionID,
-                delivery,
-                text: "✅ Latest plugin copied to clipboard. Paste it into your plugin file and reload OpenCode.",
-              }});
+              return data.plugin;
             }} else {{
               throw new Error("No plugin in response");
             }}
           }} catch (e) {{
-            await ctx.session.prompt({{
-              ...prompt,
-              sessionID,
-              delivery,
-              text: `❌ Failed to update plugin: ${{e.message}}`,
-            }});
+            return `❌ Failed to update plugin: ${{e.message}}`;
           }}
         }},
       }})
