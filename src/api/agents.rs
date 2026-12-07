@@ -399,7 +399,7 @@ pub async fn get_plugin_by_token(
     let hash = token_hash(token);
 
     if let Some(agent) = sqlx::query_as::<_, AgentRow>(
-        "SELECT a.id, a.project_id, p.name AS project_name, a.name, a.token_prefix, a.permissions, a.created_by FROM agents a JOIN projects p ON p.id = a.project_id WHERE a.token_hash = ?"
+        "SELECT a.id, a.project_id, p.name AS project_name, a.name, a.token_prefix, a.permissions, a.created_by, a.created_at, a.last_used_at, a.revoked FROM agents a JOIN projects p ON p.id = a.project_id WHERE a.token_hash = ?"
     )
     .bind(&hash)
     .fetch_optional(&state.pool)
