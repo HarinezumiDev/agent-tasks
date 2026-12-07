@@ -294,6 +294,8 @@ async function route() {
   const hash = location.hash.replace(/^#/, '') || '/';
   state.currentRoute = hash;
   state.overlay && closeModal();
+  state.taskId = null;
+  state.taskData = null;
   if (!state.user) { renderLogin(); return; }
 
   const parts = hash.split('/').filter(Boolean);
@@ -677,13 +679,13 @@ function openAgentsModal() {
     </div>
     ${canManage ? `<div class="row" style="gap:4px;flex-wrap:wrap;justify-content:flex-end">
       <button class="btn btn-sm" type="button" data-action="edit-agent" data-id="${esc(agent.id)}">${icon('settings')} Permissions</button>
-      ${agent.revoked ? '' : `<button class="btn btn-sm" type="button" data-action="rotate-agent" data-id="${esc(agent.id)}">${icon('download')} Plugin</button>
+      ${agent.revoked ? '' : `<button class="btn btn-sm" type="button" data-action="rotate-agent-confirm" data-id="${esc(agent.id)}">${icon('key')} New token</button>
       <button class="btn btn-sm btn-danger" type="button" data-action="revoke-agent" data-id="${esc(agent.id)}">Revoke</button>`}
     </div>` : ''}
   </div>`).join('');
 
   openModal(`${modalHead('Agents', project.project.name)}<div class="modal-body col">
-    <div class="warn-box">Agents get a scoped token for this project. Download the plugin after creating or rotating a token; the token is shown only once.</div>
+    <div class="warn-box">Agents get a scoped token for this project. Create an agent to get a token and download the OpenCode plugin. Tokens are shown only once; use <span class="strong">New token</span> to rotate.</div>
     <div class="panel" style="box-shadow:none">${rows || '<div class="panel-body muted">No agents yet.</div>'}</div>
     ${canManage ? `<div class="divider"></div>
       <form data-form="create-agent" class="col">
@@ -1076,11 +1078,11 @@ function renderAdminPage() {
       <td>${agent.revoked ? '<span class="badge red">revoked</span>' : '<span class="badge green">active</span>'}</td>
       <td class="tiny faint">${agent.last_used_at ? fmtAgo(agent.last_used_at) : 'never'}</td>
       <td><div class="actions">
-        ${agent.revoked ? '' : `<button class="btn btn-sm" type="button" data-action="rotate-agent" data-id="${esc(agent.id)}">${icon('download')} Plugin</button>
+        ${agent.revoked ? '' : `<button class="btn btn-sm" type="button" data-action="rotate-agent-confirm" data-id="${esc(agent.id)}">${icon('key')} New token</button>
         <button class="btn btn-sm btn-danger" type="button" data-action="revoke-agent" data-id="${esc(agent.id)}">Revoke</button>`}
       </div></td>
     </tr>`).join('');
-    body = `<div class="warn-box" style="margin-bottom:14px">Agent tokens are scoped to one project. <span class="strong">Plugin</span> rotates the token and downloads a preconfigured OpenCode plugin. The token is shown only once.</div>
+    body = `<div class="warn-box" style="margin-bottom:14px">Agent tokens are scoped to one project. <span class="strong">New token</span> rotates the token and shows a preconfigured OpenCode plugin to download. The token is shown only once.</div>
       <div class="panel"><div class="table-wrap"><table class="table">
       <thead><tr><th>Agent</th><th>Project / permissions</th><th>Status</th><th>Last used</th><th></th></tr></thead>
       <tbody>${rows || '<tr><td colspan="5" class="muted">No agents yet.</td></tr>'}</tbody></table></div></div>`;
@@ -1160,7 +1162,15 @@ async function handleAction(action, dataset) {
       document.getElementById('sidebar')?.classList.toggle('mobile-open');
       break;
     case 'close-modal':
-      if (state.taskId) await closeTaskModal(); else closeModal();
+      if (state.overlay?.querySelector('.task-layout')) {
+        await closeTaskModal();
+      } else {
+        closeModal();
+        if (state.taskId && state.taskData) renderTaskModal();
+      }
+      break;
+    case 'open-task':
+      await openTask(dataset.id);
       break;
     case 'new-project':
       openModal(`${modalHead('New project')}<form data-form="create-project"><div class="modal-body col">
@@ -1232,6 +1242,17 @@ async function handleAction(action, dataset) {
     case 'edit-agent':
       openEditAgentModal(dataset.id);
       break;
+    case 'rotate-agent-confirm': {
+      const agent = state.projectData?.agents.find((item) => item.id === dataset.id) || state.adminData?.agents.find((item) => item.id === dataset.id);
+      confirmDialog(`Rotate the token for "${agent?.name || 'this agent'}"? The old token and installed plugin stop working immediately. The new token and plugin are shown once.`, 'rotate-agent-confirmed', 'Rotate token', false);
+      state.pendingAction = { action: 'rotate-agent', id: dataset.id };
+      break;
+    }
+    case 'rotate-agent-confirmed': {
+      const id = state.pendingAction?.id;
+      if (id) await rotateAgent(id);
+      break;
+    }
     case 'revoke-agent': {
       const agent = state.projectData?.agents.find((item) => item.id === dataset.id) || state.adminData?.agents.find((item) => item.id === dataset.id);
       confirmDialog(`Revoke the token for "${agent?.name || 'this agent'}"? Running agents will lose access immediately.`, 'revoke-agent-confirm');
@@ -1583,7 +1604,8 @@ document.addEventListener('change', async (event) => {
 
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && state.overlay) {
-    if (state.taskId) closeTaskModal(); else closeModal();
+    if (state.overlay.querySelector('.task-layout')) closeTaskModal();
+    else handleAction('close-modal', {}).catch((error) => toast(error.message, 'error'));
   }
 });
 
