@@ -184,7 +184,7 @@ function renderLogin(message = '') {
     <div class="login-shell"><div class="login-card">
       <div class="login-brand">
         <div class="brand-mark">AT</div>
-        <div><h1>Agent Tasks</h1><p>Human and AI task boards, self-hosted.</p></div>
+        <div><h1>Agent Tasks</h1></div>
       </div>
       <form class="panel login-panel col" data-form="login">
         ${message ? `<div class="warn-box">${esc(message)}</div>` : ''}
