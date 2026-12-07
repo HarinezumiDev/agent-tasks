@@ -1,21 +1,23 @@
 # OpenCode plugin
 
 The service generates a preconfigured `index.ts` for each agent token from the
-**Agents** section of a project (or the admin panel). Download it and save it as:
+**Agents** section of a project (or the admin panel). Each project's plugin has a
+unique folder, plugin id, MCP server name (`agent_tasks_<suffix>`) and command
+(`/next-task-<suffix>`), so several projects can be connected on one device.
+Save it as:
 
 ```text
-<project>/.opencode/plugins/agent-tasks/index.ts
+<project>/.opencode/plugins/agent-tasks-<suffix>/index.ts
 ```
 
 or globally:
 
 ```text
-~/.config/opencode/plugins/agent-tasks/index.ts
+~/.config/opencode/plugins/agent-tasks-<suffix>/index.ts
 ```
 
-Then reload OpenCode. The plugin registers a remote MCP server named
-`agent_tasks` pointing at `<PUBLIC_URL>/mcp`, authenticating with the scoped
-agent token. It also adds `/next-task`.
+Then reload OpenCode. The plugin registers a remote MCP server pointing at
+`<PUBLIC_URL>/mcp`, authenticating with the scoped agent token.
 
 `agent-tasks.ts` in this directory is the environment-configured template for
 manual installs:

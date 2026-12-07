@@ -99,12 +99,20 @@ pub async fn create_agent(
         .bind(&id)
         .fetch_one(&state.pool)
         .await?;
-    let plugin = crate::plugin::render_plugin(&public_base_url(&headers), &token);
+    let plugin = crate::plugin::render_plugin(
+        &public_base_url(&headers),
+        &token,
+        &agent.project_id,
+        &agent.project_name,
+    );
 
     Ok(Json(json!({
         "agent": Agent::from(agent),
         "token": token,
-        "plugin": plugin,
+        "plugin": plugin.source,
+        "plugin_server": plugin.server,
+        "plugin_command": plugin.command,
+        "plugin_install_path": plugin.install_path,
     })))
 }
 
@@ -160,6 +168,10 @@ pub async fn rotate_agent(
 ) -> AppResult<Json<serde_json::Value>> {
     let project_id = agent_project(&state.pool, &id).await?;
     require_project_manage(&state.pool, &project_id, &user).await?;
+    let project_name: String = sqlx::query_scalar("SELECT name FROM projects WHERE id = ?")
+        .bind(&project_id)
+        .fetch_one(&state.pool)
+        .await?;
     let token = random_token();
     sqlx::query("UPDATE agents SET token_hash = ?, token_prefix = ?, revoked = 0 WHERE id = ?")
         .bind(token_hash(&token))
@@ -167,8 +179,19 @@ pub async fn rotate_agent(
         .bind(&id)
         .execute(&state.pool)
         .await?;
-    let plugin = crate::plugin::render_plugin(&public_base_url(&headers), &token);
-    Ok(Json(json!({ "token": token, "plugin": plugin })))
+    let plugin = crate::plugin::render_plugin(
+        &public_base_url(&headers),
+        &token,
+        &project_id,
+        &project_name,
+    );
+    Ok(Json(json!({
+        "token": token,
+        "plugin": plugin.source,
+        "plugin_server": plugin.server,
+        "plugin_command": plugin.command,
+        "plugin_install_path": plugin.install_path,
+    })))
 }
 
 pub async fn create_agent_for(
@@ -178,7 +201,7 @@ pub async fn create_agent_for(
     name: &str,
     permissions: AgentPermissions,
     base_url: &str,
-) -> AppResult<(Agent, String, String)> {
+) -> AppResult<(Agent, String, crate::plugin::GeneratedPlugin)> {
     let token = random_token();
     let id = short_id("agt");
     sqlx::query(
@@ -200,6 +223,7 @@ pub async fn create_agent_for(
         .bind(&id)
         .fetch_one(pool)
         .await?;
-    let plugin = crate::plugin::render_plugin(base_url, &token);
+    let plugin =
+        crate::plugin::render_plugin(base_url, &token, &agent.project_id, &agent.project_name);
     Ok((Agent::from(agent), token, plugin))
 }

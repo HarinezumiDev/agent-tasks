@@ -326,6 +326,9 @@ pub async fn create_agent(
     Ok(Json(json!({
         "agent": agent,
         "token": token,
-        "plugin": plugin,
+        "plugin": plugin.source,
+        "plugin_server": plugin.server,
+        "plugin_command": plugin.command,
+        "plugin_install_path": plugin.install_path,
     })))
 }

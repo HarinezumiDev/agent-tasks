@@ -71,16 +71,18 @@ and foreign keys enabled.
    tasks, delete tasks.
 3. Copy the token or download the generated OpenCode plugin. The token is shown
    once; rotate it later to get a new one and a fresh plugin.
-4. Install the plugin:
+4. Install the plugin. Each project's generated plugin uses a unique folder,
+   plugin id, MCP server name, and command, so multiple projects can coexist on
+   one device:
 
    ```text
-   <project>/.opencode/plugins/agent-tasks/index.ts
+   <project>/.opencode/plugins/agent-tasks-<suffix>/index.ts
    ```
 
-   or globally at `~/.config/opencode/plugins/agent-tasks/index.ts`. Reload
-   OpenCode. The plugin registers the `agent_tasks` remote MCP server and a
-   `/next-task` command.
-5. Run `/next-task`, or ask the agent to work from the board. It can also connect
+   or globally at `~/.config/opencode/plugins/agent-tasks-<suffix>/index.ts`.
+   Reload OpenCode. The plugin registers a project-specific
+   `agent_tasks_<suffix>` remote MCP server and a `/next-task-<suffix>` command.
+5. Run `/next-task-<suffix>`, or ask the agent to work from the board. It can also connect
    manually to `https://your-host/mcp` with
    `Authorization: Bearer <token>` and protocol `legacy`.
 

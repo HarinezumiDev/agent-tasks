@@ -91,6 +91,7 @@ const state = {
   notifications: [],
   overlay: null,
   pendingPlugin: null,
+  pendingPluginMeta: null,
   lastNotificationId: null,
   pollTimer: null,
   pollInitialized: false,
@@ -712,13 +713,22 @@ function openEditAgentModal(agentId) {
 
 function showAgentToken(data, agentName = 'Agent') {
   state.pendingPlugin = data.plugin || null;
+  state.pendingPluginMeta = data.plugin
+    ? {
+        server: data.plugin_server || 'agent_tasks',
+        command: data.plugin_command || 'next-task',
+        installPath: data.plugin_install_path || '.opencode/plugins/agent-tasks/index.ts',
+      }
+    : null;
   const token = data.token || '';
+  const meta = state.pendingPluginMeta;
+  const globalPath = meta ? meta.installPath.replace(/^\.opencode/, '~/.config/opencode') : '';
   openModal(`${modalHead('OpenCode token created', agentName)}<div class="modal-body col">
     <div class="warn-box">Copy the token now. It is not stored in plaintext and cannot be shown again. Rotating the agent creates a new one.</div>
     <div class="field"><label>Token</label><div class="token-box"><input class="input" readonly value="${esc(token)}" /><button class="btn" type="button" data-action="copy-token" data-token="${esc(token)}">${icon('copy')} Copy</button></div></div>
     <div class="field"><label>OpenCode plugin</label>
       <button class="btn btn-primary" type="button" data-action="download-plugin" ${state.pendingPlugin ? '' : 'disabled'}>${icon('download')} Download plugin (index.ts)</button>
-      <p class="note">Save as <span class="mono">.opencode/plugins/agent-tasks/index.ts</span> in a project (or <span class="mono">~/.config/opencode/plugins/agent-tasks/index.ts</span> globally), then reload OpenCode. The plugin registers the <span class="mono">agent_tasks</span> MCP server and a <span class="mono">/next-task</span> command.</p>
+      <p class="note">Save as <span class="mono">${esc(meta?.installPath || '.opencode/plugins/agent-tasks/index.ts')}</span> in a project (or <span class="mono">${esc(globalPath || '~/.config/opencode/plugins/agent-tasks/index.ts')}</span> globally), then reload OpenCode. This project's plugin registers the <span class="mono">${esc(meta?.server || 'agent_tasks')}</span> MCP server and the <span class="mono">/${esc(meta?.command || 'next-task')}</span> command. Each project gets its own names, so several can run on one device.</p>
     </div>
     <div class="field"><label>Manual MCP config</label><div class="code-block">${esc(`URL: ${location.origin}/mcp\nHeader: Authorization: Bearer ${token}\nProtocol: legacy (or auto)`)}</div></div>
   </div><div class="modal-foot"><button class="btn" type="button" data-action="close-modal">Done</button></div>`, 'medium');
@@ -992,7 +1002,7 @@ function renderSettingsView() {
     <div class="panel">
       <div class="panel-head"><h2>OpenCode integration</h2><span class="badge accent">MCP</span></div>
       <div class="panel-body col">
-        <p class="note">Create an agent in a project to get a scoped token and a downloadable OpenCode plugin. Open the project and choose <span class="strong">Agents</span>. The plugin registers the MCP server automatically and adds a <span class="mono">/next-task</span> command.</p>
+        <p class="note">Create an agent in a project to get a scoped token and a downloadable OpenCode plugin. Open the project and choose <span class="strong">Agents</span>. Each project's plugin registers its own MCP server and command, so you can connect several projects on one device.</p>
         <div class="code-block">Agent workflow:
 1. next_task -> claim the next Backlog task
 2. ask_question + block_task -> wait for a human answer
@@ -1082,7 +1092,7 @@ function renderAdminPage() {
         <button class="btn btn-sm btn-danger" type="button" data-action="revoke-agent" data-id="${esc(agent.id)}">Revoke</button>`}
       </div></td>
     </tr>`).join('');
-    body = `<div class="warn-box" style="margin-bottom:14px">Agent tokens are scoped to one project. <span class="strong">New token</span> rotates the token and shows a preconfigured OpenCode plugin to download. The token is shown only once.</div>
+    body = `<div class="warn-box" style="margin-bottom:14px">Agent tokens are scoped to one project. <span class="strong">New token</span> rotates the token and shows a preconfigured OpenCode plugin to download. Install each project's plugin in its own folder; they can coexist on one device. The token is shown only once.</div>
       <div class="panel"><div class="table-wrap"><table class="table">
       <thead><tr><th>Agent</th><th>Project / permissions</th><th>Status</th><th>Last used</th><th></th></tr></thead>
       <tbody>${rows || '<tr><td colspan="5" class="muted">No agents yet.</td></tr>'}</tbody></table></div></div>`;
