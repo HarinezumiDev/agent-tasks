@@ -1,0 +1,77 @@
+pub mod admin;
+pub mod agents;
+pub mod auth;
+pub mod notifications;
+pub mod projects;
+pub mod tasks;
+
+use axum::routing::{get, patch, post, put};
+use axum::Router;
+
+use crate::state::AppState;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/auth/login", post(auth::login))
+        .route("/auth/logout", post(auth::logout))
+        .route("/me", get(auth::me).patch(auth::update_me))
+        .route("/bootstrap", get(auth::bootstrap))
+        .route(
+            "/projects",
+            get(projects::list_projects).post(projects::create_project),
+        )
+        .route(
+            "/projects/{id}",
+            get(projects::get_project)
+                .patch(projects::update_project)
+                .delete(projects::delete_project),
+        )
+        .route(
+            "/projects/{id}/members",
+            post(projects::add_member),
+        )
+        .route(
+            "/projects/{id}/members/{user_id}",
+            axum::routing::delete(projects::remove_member),
+        )
+        .route(
+            "/projects/{id}/lists",
+            post(projects::create_list),
+        )
+        .route(
+            "/lists/{id}",
+            patch(projects::update_list).delete(projects::delete_list),
+        )
+        .route(
+            "/projects/{id}/tasks",
+            post(tasks::create_task),
+        )
+        .route(
+            "/tasks/{id}",
+            get(tasks::get_task)
+                .patch(tasks::update_task)
+                .delete(tasks::delete_task),
+        )
+        .route("/tasks/{id}/move", post(tasks::move_task))
+        .route("/tasks/{id}/comments", post(tasks::add_comment))
+        .route("/tasks/{id}/questions", post(tasks::ask_question))
+        .route("/questions", get(tasks::list_questions))
+        .route("/questions/{id}/answer", post(tasks::answer_question))
+        .route("/notifications", get(notifications::list_notifications))
+        .route("/notifications/read", post(notifications::mark_read))
+        .route(
+            "/notifications/settings",
+            put(notifications::update_settings),
+        )
+        .route("/projects/{id}/agents", get(agents::list_agents).post(agents::create_agent))
+        .route(
+            "/agents/{id}",
+            patch(agents::update_agent).delete(agents::revoke_agent),
+        )
+        .route("/agents/{id}/rotate", post(agents::rotate_agent))
+        .route("/admin/overview", get(admin::overview))
+        .route("/admin/users", post(admin::create_user))
+        .route("/admin/users/{id}", patch(admin::update_user))
+        .route("/admin/settings", put(admin::update_settings))
+        .route("/admin/agents", post(admin::create_agent))
+}
