@@ -8,7 +8,10 @@ use crate::auth::{
     AuthUser,
 };
 use crate::error::{AppError, AppResult};
-use crate::models::{Agent, AgentPermissions, AgentRow, CreateAgentRequest, Task, UpdateAgentRequest, WorkspaceAgentRow};
+use crate::models::{
+    Agent, AgentPermissions, AgentRow, CreateAgentRequest, Task, UpdateAgentRequest,
+    WorkspaceAgentRow,
+};
 use crate::state::AppState;
 use crate::util::{now_iso, short_id};
 
@@ -203,7 +206,7 @@ pub async fn start_agent_task(
     require_project_manage(&state.pool, &project_id, &user).await?;
 
     let agent_row = sqlx::query_as::<_, AgentRow>(
-        "SELECT id, project_id, name, token_prefix, permissions, created_by FROM agents WHERE id = ?"
+        "SELECT a.id, a.project_id, p.name AS project_name, a.name, a.token_prefix, a.permissions, a.created_by, a.created_at, a.last_used_at, a.revoked FROM agents a JOIN projects p ON p.id = a.project_id WHERE a.id = ?"
     )
     .bind(&id)
     .fetch_optional(&state.pool)
@@ -257,12 +260,16 @@ pub async fn start_agent_task(
         .map(|l| l.id.clone())
         .collect();
 
-    let mut task_rows = sqlx::query_as::<_, crate::models::TaskRow>("SELECT * FROM tasks WHERE project_id = ?")
+    let mut task_rows =
+        sqlx::query_as::<_, crate::models::TaskRow>(
+            "SELECT id, project_id, list_id, title, description, position, assignee_id, assignee_agent_id, created_by, blocked_reason, blocked_by, previous_list_id, due_date, created_at, updated_at, NULL as assignee_name, NULL as assignee_agent_name, NULL as creator_name, 0 as comment_count, 0 as open_question_count FROM tasks WHERE project_id = ?"
+        )
             .bind(&project_id)
             .fetch_all(pool)
             .await?;
 
-    let mut tasks: Vec<crate::models::Task> = task_rows.drain(..).map(crate::models::Task::from).collect();
+    let mut tasks: Vec<crate::models::Task> =
+        task_rows.drain(..).map(crate::models::Task::from).collect();
 
     tasks.retain(|t| {
         normal.contains(&t.list_id)
@@ -277,7 +284,9 @@ pub async fn start_agent_task(
     });
 
     let Some(task) = tasks.into_iter().next() else {
-        return Ok(Json(json!({ "started": false, "message": "No available tasks in normal lists." })));
+        return Ok(Json(
+            json!({ "started": false, "message": "No available tasks in normal lists." }),
+        ));
     };
 
     sqlx::query("UPDATE tasks SET assignee_agent_id = ?, updated_at = ? WHERE id = ?")
@@ -349,7 +358,7 @@ pub async fn get_agent_plugin(
     require_project_manage(&state.pool, &project_id, &user).await?;
 
     let agent = sqlx::query_as::<_, AgentRow>(
-        "SELECT id, project_id, name, token_prefix, permissions, created_by FROM agents WHERE id = ?"
+        "SELECT a.id, a.project_id, p.name AS project_name, a.name, a.token_prefix, a.permissions, a.created_by, a.created_at, a.last_used_at, a.revoked FROM agents a JOIN projects p ON p.id = a.project_id WHERE a.id = ?"
     )
     .bind(&id)
     .fetch_optional(&state.pool)
@@ -390,7 +399,7 @@ pub async fn get_plugin_by_token(
     let hash = token_hash(token);
 
     if let Some(agent) = sqlx::query_as::<_, AgentRow>(
-        "SELECT id, project_id, name, project_name, token_prefix, permissions, created_by FROM agents WHERE token_hash = ?"
+        "SELECT a.id, a.project_id, p.name AS project_name, a.name, a.token_prefix, a.permissions, a.created_by FROM agents a JOIN projects p ON p.id = a.project_id WHERE a.token_hash = ?"
     )
     .bind(&hash)
     .fetch_optional(&state.pool)
@@ -411,7 +420,7 @@ pub async fn get_plugin_by_token(
     }
 
     if let Some(agent) = sqlx::query_as::<_, WorkspaceAgentRow>(
-        "SELECT w.id, w.user_id, w.name, w.token_prefix, w.permissions, u.role FROM workspace_agents w JOIN users u ON u.id = w.user_id WHERE w.token_hash = ?"
+        "SELECT w.id, w.user_id, w.name, w.token_prefix, w.permissions, w.created_at, w.last_used_at, w.revoked, u.role FROM workspace_agents w JOIN users u ON u.id = w.user_id WHERE w.token_hash = ?"
     )
     .bind(&hash)
     .fetch_optional(&state.pool)
