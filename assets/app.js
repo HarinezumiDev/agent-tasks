@@ -517,7 +517,7 @@ function renderProjectView() {
     if (!agentsByTask.has(task.assignee_agent_name)) agentsByTask.set(task.assignee_agent_name, []);
     agentsByTask.get(task.assignee_agent_name).push(task);
   }
-  const agentPanel = agentsByTask.size ? `<div class="agent-panel"><div class="agent-panel-head">${icon('bot')} Active agents</div>${[...agentsByTask.entries()].map(([agent, tasks]) => `<div class="agent-row"><div class="agent-info"><div class="avatar agent">${esc(initials(agent))}</div><div><div class="strong">${esc(agent)}</div><div class="tiny faint">${tasks.length} task${tasks.length > 1 ? 's' : ''}</div></div></div><div class="agent-tasks">${tasks.map((t) => `<span class="agent-task" data-action="open-task" data-id="${esc(t.id)}">${esc(t.title)}</span>`).join('')}</div></div>`).join('')}</div>` : '';
+  const agentPanel = agentsByTask.size ? `<div class="agent-panel"><div class="agent-panel-head">${icon('bot')} Active agents</div>${[...agentsByTask.entries()].map(([agent, tasks]) => `<div class="agent-row"><div class="agent-info"><div class="avatar agent">${esc(initials(agent))}</div><div><div class="strong">${esc(agent)}</div><div class="tiny faint">${tasks.length} task${tasks.length > 1 ? 's' : ''}</div></div></div><div class="agent-tasks">${tasks.map((t) => `<span class="agent-task" data-action="open-task" data-id="${esc(t.id)}">${esc(t.title)}</span>`).join('')}</div><button class="btn btn-primary agent-start-btn" type="button" data-action="start-agent-task" data-agent="${esc(agent)}">${icon('play')} Start</button></div>`).join('')}</div>` : '';
 
   const content = `<div class="content">
     <div class="page-head">
@@ -1384,6 +1384,28 @@ async function handleAction(action, dataset) {
       if (!agent) return;
       const pluginCmd = agent.plugin_command || 'next-task';
       toast(`In OpenCode, run <code>/${pluginCmd}</code> (or <code>/next-task</code> with project filter) to start "${agent.name}"`, 'info', 8000);
+      break;
+    }
+    case 'start-agent-task': {
+      const agentName = dataset.agent;
+      const agent = state.projectData?.agents.find((item) => item.name === agentName);
+      if (!agent) return;
+      const btn = document.querySelector(`[data-action="start-agent-task"][data-agent="${esc(agentName)}"]`);
+      if (btn) { btn.disabled = true; btn.textContent = 'Starting...'; }
+      try {
+        const result = await api(`/agents/${agent.id}/start-task`, { method: 'POST' });
+        if (result.started) {
+          toast(`${icon('check')} Started ${esc(agentName)} on "${esc(result.task.title)}"`, 'success');
+          await loadProject(state.projectData.project.id);
+          renderProjectView();
+        } else {
+          toast(result.message, 'info');
+        }
+      } catch (error) {
+        toast(error.message, 'error');
+      } finally {
+        if (btn) { btn.disabled = false; btn.innerHTML = `${icon('play')} Start`; }
+      }
       break;
     }
     case 'download-plugin': {

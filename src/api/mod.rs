@@ -64,6 +64,9 @@ pub fn router() -> Router<AppState> {
             patch(agents::update_agent).delete(agents::revoke_agent),
         )
         .route("/agents/{id}/rotate", post(agents::rotate_agent))
+        .route("/agents/{id}/start-task", post(agents::start_agent_task))
+        .route("/agents/{id}/plugin", get(agents::get_agent_plugin))
+        .route("/plugin/update", get(agents::get_plugin_by_token))
         .route(
             "/workspace/agents",
             get(workspace::list_workspace_agents).post(workspace::create_workspace_agent),
