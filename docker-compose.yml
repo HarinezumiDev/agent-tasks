@@ -1,0 +1,17 @@
+services:
+  agent-tasks:
+    build: .
+    container_name: agent-tasks
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      DATABASE_URL: sqlite:///data/agent-tasks.db
+      BIND_ADDR: 0.0.0.0:3000
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      RUST_LOG: ${RUST_LOG:-info,tower_http=warn}
+    volumes:
+      - ./data:/data

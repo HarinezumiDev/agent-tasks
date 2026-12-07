@@ -1,0 +1,8 @@
+target
+storage
+data
+.git
+.env
+*.db
+*.db-shm
+*.db-wal
