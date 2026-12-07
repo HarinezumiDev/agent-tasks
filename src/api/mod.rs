@@ -4,6 +4,7 @@ pub mod auth;
 pub mod notifications;
 pub mod projects;
 pub mod tasks;
+pub mod workspace;
 
 use axum::routing::{get, patch, post, put};
 use axum::Router;
@@ -63,6 +64,18 @@ pub fn router() -> Router<AppState> {
             patch(agents::update_agent).delete(agents::revoke_agent),
         )
         .route("/agents/{id}/rotate", post(agents::rotate_agent))
+        .route(
+            "/workspace/agents",
+            get(workspace::list_workspace_agents).post(workspace::create_workspace_agent),
+        )
+        .route(
+            "/workspace/agents/{id}",
+            patch(workspace::update_workspace_agent).delete(workspace::revoke_workspace_agent),
+        )
+        .route(
+            "/workspace/agents/{id}/rotate",
+            post(workspace::rotate_workspace_agent),
+        )
         .route("/admin/overview", get(admin::overview))
         .route("/admin/users", post(admin::create_user))
         .route("/admin/users/{id}", patch(admin::update_user))

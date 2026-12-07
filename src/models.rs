@@ -204,6 +204,46 @@ pub struct AgentRow {
     pub revoked: bool,
 }
 
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct WorkspaceAgentRow {
+    pub id: String,
+    pub user_id: String,
+    pub name: String,
+    pub token_prefix: String,
+    pub permissions: String,
+    pub created_at: String,
+    pub last_used_at: Option<String>,
+    pub revoked: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkspaceAgent {
+    pub id: String,
+    pub user_id: String,
+    pub name: String,
+    pub token_prefix: String,
+    pub permissions: AgentPermissions,
+    pub created_at: String,
+    pub last_used_at: Option<String>,
+    pub revoked: bool,
+}
+
+impl From<WorkspaceAgentRow> for WorkspaceAgent {
+    fn from(row: WorkspaceAgentRow) -> Self {
+        let permissions = serde_json::from_str(&row.permissions).unwrap_or_default();
+        Self {
+            id: row.id,
+            user_id: row.user_id,
+            name: row.name,
+            token_prefix: row.token_prefix,
+            permissions,
+            created_at: row.created_at,
+            last_used_at: row.last_used_at,
+            revoked: row.revoked,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Agent {
     pub id: String,
@@ -279,7 +319,7 @@ impl Default for AgentPermissions {
     }
 }
 
-#[derive(Debug, Clone, FromRow, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct AgentIdentity {
     pub id: String,
     pub project_id: String,
@@ -288,6 +328,8 @@ pub struct AgentIdentity {
     pub owner_id: Option<String>,
     pub permissions: String,
     pub revoked: bool,
+    pub kind: String,
+    pub is_admin: bool,
 }
 
 impl AgentIdentity {

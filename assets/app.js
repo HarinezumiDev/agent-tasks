@@ -92,6 +92,7 @@ const state = {
   overlay: null,
   pendingPlugin: null,
   pendingPluginMeta: null,
+  workspaceAgents: [],
   lastNotificationId: null,
   pollTimer: null,
   pollInitialized: false,
@@ -697,6 +698,48 @@ function openAgentsModal() {
   </div>`, 'medium');
 }
 
+async function openWorkspaceAgentsModal() {
+  const data = await api('/workspace/agents');
+  state.workspaceAgents = data.agents || [];
+  const rows = state.workspaceAgents.map((agent) => `<div class="list-item">
+    <div class="avatar agent" style="color:${agent.revoked ? 'var(--red)' : 'var(--accent)'}">${esc(initials(agent.name))}</div>
+    <div class="grow">
+      <div class="row"><span class="strong">${esc(agent.name)}</span>${agent.revoked ? '<span class="badge red">revoked</span>' : '<span class="badge green"><span class="dot"></span>active</span>'}</div>
+      <div class="tiny faint mono">${esc(agent.token_prefix)} · ${esc(permissionsSummary(agent.permissions))}</div>
+      <div class="tiny faint">Last used: ${agent.last_used_at ? fmtAgo(agent.last_used_at) : 'never'}</div>
+    </div>
+    <div class="row" style="gap:4px;flex-wrap:wrap;justify-content:flex-end">
+      <button class="btn btn-sm" type="button" data-action="edit-workspace-agent" data-id="${esc(agent.id)}">${icon('settings')} Permissions</button>
+      ${agent.revoked ? '' : `<button class="btn btn-sm" type="button" data-action="rotate-workspace-agent-confirm" data-id="${esc(agent.id)}">${icon('key')} New token</button>
+      <button class="btn btn-sm btn-danger" type="button" data-action="revoke-workspace-agent" data-id="${esc(agent.id)}">Revoke</button>`}
+    </div>
+  </div>`).join('');
+
+  openModal(`${modalHead('Workspace tokens', 'OpenCode access across projects')}<div class="modal-body col">
+    <div class="warn-box">One workspace token gives OpenCode access to every project you own or belong to. It follows your project membership automatically. Tokens are shown only once; rotate one to replace an installed plugin.</div>
+    <div class="panel" style="box-shadow:none">${rows || '<div class="panel-body muted">No workspace tokens yet.</div>'}</div>
+    <div class="divider"></div>
+    <form data-form="create-workspace-agent" class="col">
+      <div class="field"><label>New workspace token</label><input class="input" name="name" placeholder="e.g. OpenCode this laptop" required /></div>
+      <div><div class="small strong" style="margin-bottom:7px">Permissions</div>${permissionChecks({ read: true, move_tasks: true, edit_tasks: true, comment: true, ask_questions: true, complete_tasks: true })}</div>
+      <div class="form-actions"><button class="btn btn-primary" type="submit">${icon('bot')} Create workspace token</button></div>
+    </form>
+  </div>`, 'medium');
+}
+
+function openEditWorkspaceAgentModal(agentId) {
+  const agent = state.workspaceAgents.find((item) => item.id === agentId);
+  if (!agent) return;
+  openModal(`${modalHead('Workspace token permissions', agent.name)}
+    <form data-form="update-workspace-agent" data-id="${esc(agent.id)}">
+      <div class="modal-body col">
+        <div class="field"><label>Name</label><input class="input" name="name" value="${esc(agent.name)}" required /></div>
+        ${permissionChecks(agent.permissions)}
+      </div>
+      <div class="modal-foot"><button class="btn" type="button" data-action="close-modal">Cancel</button><button class="btn btn-primary" type="submit">Save permissions</button></div>
+    </form>`);
+}
+
 function openEditAgentModal(agentId) {
   const project = state.projectData;
   const agent = project?.agents.find((item) => item.id === agentId);
@@ -728,7 +771,7 @@ function showAgentToken(data, agentName = 'Agent') {
     <div class="field"><label>Token</label><div class="token-box"><input class="input" readonly value="${esc(token)}" /><button class="btn" type="button" data-action="copy-token" data-token="${esc(token)}">${icon('copy')} Copy</button></div></div>
     <div class="field"><label>OpenCode plugin</label>
       <button class="btn btn-primary" type="button" data-action="download-plugin" ${state.pendingPlugin ? '' : 'disabled'}>${icon('download')} Download plugin (index.ts)</button>
-      <p class="note">Save as <span class="mono">${esc(meta?.installPath || '.opencode/plugins/agent-tasks/index.ts')}</span> in a project (or <span class="mono">${esc(globalPath || '~/.config/opencode/plugins/agent-tasks/index.ts')}</span> globally), then reload OpenCode. This project's plugin registers the <span class="mono">${esc(meta?.server || 'agent_tasks')}</span> MCP server and the <span class="mono">/${esc(meta?.command || 'next-task')}</span> command. Each project gets its own names, so several can run on one device.</p>
+      <p class="note">Save as <span class="mono">${esc(meta?.installPath || '.opencode/plugins/agent-tasks/index.ts')}</span> in a project (or <span class="mono">${esc(globalPath || '~/.config/opencode/plugins/agent-tasks/index.ts')}</span> globally), then reload OpenCode. The plugin registers the <span class="mono">${esc(meta?.server || 'agent_tasks')}</span> MCP server and the <span class="mono">/${esc(meta?.command || 'next-task')}</span> command. Workspace tokens can work across projects; project tokens stay scoped to one project.</p>
     </div>
     <div class="field"><label>Manual MCP config</label><div class="code-block">${esc(`URL: ${location.origin}/mcp\nHeader: Authorization: Bearer ${token}\nProtocol: legacy (or auto)`)}</div></div>
   </div><div class="modal-foot"><button class="btn" type="button" data-action="close-modal">Done</button></div>`, 'medium');
@@ -1002,13 +1045,15 @@ function renderSettingsView() {
     <div class="panel">
       <div class="panel-head"><h2>OpenCode integration</h2><span class="badge accent">MCP</span></div>
       <div class="panel-body col">
-        <p class="note">Create an agent in a project to get a scoped token and a downloadable OpenCode plugin. Open the project and choose <span class="strong">Agents</span>. Each project's plugin registers its own MCP server and command, so you can connect several projects on one device.</p>
-        <div class="code-block">Agent workflow:
-1. next_task -> claim the next Backlog task
-2. ask_question + block_task -> wait for a human answer
-3. complete_task -> move to Done</div>
+        <p class="note">Create one workspace token to connect OpenCode to every project you can access. Install the plugin once; the agent calls <span class="mono">list_projects</span> and works across boards. Project-scoped agent tokens are still available under each project's <span class="strong">Agents</span> panel for restricted bots.</p>
+        <div class="code-block">Workspace workflow:
+1. list_projects -> see accessible boards
+2. next_task -> claim work (optionally per project)
+3. ask_question + block_task -> wait for a human answer
+4. complete_task -> move to Done</div>
         <div class="row">
-          <button class="btn" type="button" data-action="go-projects">${icon('board')} Choose a project</button>
+          <button class="btn btn-primary" type="button" data-action="workspace-agents">${icon('bot')} Workspace tokens</button>
+          <button class="btn" type="button" data-action="go-projects">${icon('board')} Projects</button>
           <button class="btn btn-ghost btn-danger" type="button" data-action="logout">${icon('logout')} Sign out</button>
         </div>
       </div>
@@ -1252,6 +1297,39 @@ async function handleAction(action, dataset) {
     case 'edit-agent':
       openEditAgentModal(dataset.id);
       break;
+    case 'workspace-agents':
+      await openWorkspaceAgentsModal();
+      break;
+    case 'edit-workspace-agent':
+      openEditWorkspaceAgentModal(dataset.id);
+      break;
+    case 'rotate-workspace-agent-confirm': {
+      const agent = state.workspaceAgents.find((item) => item.id === dataset.id);
+      confirmDialog(`Rotate the workspace token "${agent?.name || 'this token'}"? The old token and installed plugin stop working immediately.`, 'rotate-workspace-agent-confirmed', 'Rotate token', false);
+      state.pendingAction = { action: 'rotate-workspace-agent', id: dataset.id };
+      break;
+    }
+    case 'rotate-workspace-agent-confirmed': {
+      const id = state.pendingAction?.id;
+      const agent = state.workspaceAgents.find((item) => item.id === id);
+      if (id) {
+        const result = await api(`/workspace/agents/${id}/rotate`, { method: 'POST' });
+        showAgentToken(result, agent?.name || 'Workspace token');
+      }
+      break;
+    }
+    case 'revoke-workspace-agent': {
+      const agent = state.workspaceAgents.find((item) => item.id === dataset.id);
+      confirmDialog(`Revoke the workspace token "${agent?.name || 'this token'}"? Running agents will lose access immediately.`, 'revoke-workspace-agent-confirmed');
+      state.pendingAction = { action: 'revoke-workspace-agent', id: dataset.id };
+      break;
+    }
+    case 'revoke-workspace-agent-confirmed': {
+      await api(`/workspace/agents/${state.pendingAction.id}`, { method: 'DELETE' });
+      await openWorkspaceAgentsModal();
+      toast('Workspace token revoked', 'success');
+      break;
+    }
     case 'rotate-agent-confirm': {
       const agent = state.projectData?.agents.find((item) => item.id === dataset.id) || state.adminData?.agents.find((item) => item.id === dataset.id);
       confirmDialog(`Rotate the token for "${agent?.name || 'this agent'}"? The old token and installed plugin stop working immediately. The new token and plugin are shown once.`, 'rotate-agent-confirmed', 'Rotate token', false);
@@ -1428,6 +1506,17 @@ async function handleForm(formName, form) {
       await loadProject(state.projectData.project.id);
       openMembersModal();
       toast('Member added', 'success');
+      break;
+    }
+    case 'create-workspace-agent': {
+      const result = await api('/workspace/agents', { method: 'POST', body: { name: data.name, permissions: readPermissions(form) } });
+      showAgentToken(result, result.agent?.name || data.name);
+      break;
+    }
+    case 'update-workspace-agent': {
+      await api(`/workspace/agents/${form.dataset.id}`, { method: 'PATCH', body: { name: data.name, permissions: readPermissions(form) } });
+      await openWorkspaceAgentsModal();
+      toast('Permissions saved', 'success');
       break;
     }
     case 'create-agent': {

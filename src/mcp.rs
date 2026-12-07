@@ -16,12 +16,13 @@ use crate::util::{now_iso, short_id};
 const INSTRUCTIONS: &str = r#"You are connected to a self-hosted Agent Tasks board.
 
 Workflow:
-1. Call `next_task` to get and claim the next available task. Alternatively use `list_tasks` and `claim_task`.
-2. Do the work in the current repository/project. Add short progress comments with `add_comment`.
-3. If you need a human decision, call `ask_question`, then `block_task` with the reason (and optionally blocked_by task IDs). Then stop and wait. The human answers in the web board; call `list_questions` later to read the answer.
-4. Use `unblock_task` when the blocker is resolved, or `complete_task` when the work is finished. Add a final summary comment.
-5. Never move someone else's active task without checking. Prefer tasks in the Backlog.
-6. Your token is scoped to one project and your permissions may be restricted.
+1. Call `list_projects` to see the projects this token can access.
+2. Call `next_task` with a `project_id` to get and claim the next available task. Omit `project_id` to pick the next task across all your projects.
+3. Do the work in the current repository/project. Add short progress comments with `add_comment`.
+4. If you need a human decision, call `ask_question`, then `block_task` with the reason (and optionally blocked_by task IDs). Then stop and wait. The human answers in the web board; call `list_questions` later to read the answer.
+5. Use `unblock_task` when the blocker is resolved, or `complete_task` when the work is finished. Add a final summary comment.
+6. Never move someone else's active task without checking. Prefer tasks in the Backlog.
+7. A workspace token can access several projects; pass `project_id` to every project-specific tool. A project token only works with its one project and your permissions may be restricted.
 
 Task lists have kinds: normal, blocked, done. The board automatically stores the previous list when blocking. Questions answered by humans are returned by `list_questions` with status `answered`."#;
 
@@ -116,6 +117,27 @@ pub async fn handle_get() -> Response {
         .into_response()
 }
 
+#[derive(Debug, sqlx::FromRow)]
+struct ProjectAgentRow {
+    id: String,
+    project_id: String,
+    project_name: String,
+    name: String,
+    owner_id: Option<String>,
+    permissions: String,
+    revoked: bool,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct WorkspaceAgentRow {
+    id: String,
+    user_id: String,
+    name: String,
+    permissions: String,
+    revoked: bool,
+    role: String,
+}
+
 async fn authenticate(state: &AppState, headers: &HeaderMap) -> AppResult<AgentIdentity> {
     let header = headers
         .get("authorization")
@@ -129,13 +151,46 @@ async fn authenticate(state: &AppState, headers: &HeaderMap) -> AppResult<AgentI
         .ok_or_else(|| AppError::unauthorized("Expected a Bearer token"))?;
 
     let hash = token_hash(token);
-    let agent = sqlx::query_as::<_, AgentIdentity>(
+
+    if let Some(agent) = sqlx::query_as::<_, ProjectAgentRow>(
         r#"SELECT a.id, a.project_id, p.name AS project_name, a.name,
                   a.created_by AS owner_id, a.permissions, a.revoked
            FROM agents a JOIN projects p ON p.id = a.project_id
            WHERE a.token_hash = ?"#,
     )
-    .bind(hash)
+    .bind(&hash)
+    .fetch_optional(&state.pool)
+    .await?
+    {
+        if agent.revoked {
+            return Err(AppError::forbidden("This agent token has been revoked"));
+        }
+
+        let _ = sqlx::query("UPDATE agents SET last_used_at = ? WHERE id = ?")
+            .bind(now_iso())
+            .bind(&agent.id)
+            .execute(&state.pool)
+            .await;
+
+        return Ok(AgentIdentity {
+            id: agent.id,
+            project_id: agent.project_id,
+            project_name: agent.project_name,
+            name: agent.name,
+            owner_id: agent.owner_id,
+            permissions: agent.permissions,
+            revoked: agent.revoked,
+            kind: "project".to_string(),
+            is_admin: false,
+        });
+    }
+
+    let agent = sqlx::query_as::<_, WorkspaceAgentRow>(
+        r#"SELECT w.id, w.user_id, w.name, w.permissions, w.revoked, u.role
+           FROM workspace_agents w JOIN users u ON u.id = w.user_id
+           WHERE w.token_hash = ?"#,
+    )
+    .bind(&hash)
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(|| AppError::unauthorized("Invalid agent token"))?;
@@ -144,13 +199,23 @@ async fn authenticate(state: &AppState, headers: &HeaderMap) -> AppResult<AgentI
         return Err(AppError::forbidden("This agent token has been revoked"));
     }
 
-    let _ = sqlx::query("UPDATE agents SET last_used_at = ? WHERE id = ?")
+    let _ = sqlx::query("UPDATE workspace_agents SET last_used_at = ? WHERE id = ?")
         .bind(now_iso())
         .bind(&agent.id)
         .execute(&state.pool)
         .await;
 
-    Ok(agent)
+    Ok(AgentIdentity {
+        id: agent.id,
+        project_id: String::new(),
+        project_name: String::new(),
+        name: agent.name,
+        owner_id: Some(agent.user_id),
+        permissions: agent.permissions,
+        revoked: agent.revoked,
+        kind: "workspace".to_string(),
+        is_admin: agent.role == "admin",
+    })
 }
 
 fn tool(name: &str, description: &str, schema: Value) -> Value {
@@ -171,7 +236,12 @@ fn obj(properties: Value, required: Value) -> Value {
 }
 
 fn tool_definitions() -> Vec<Value> {
-    vec![
+    let mut tools = vec![
+        tool(
+            "list_projects",
+            "List every project this token can access, with task and question counts.",
+            obj(json!({}), json!([])),
+        ),
         tool(
             "project_info",
             "Show the project, its lists, members and your permissions.",
@@ -321,7 +391,26 @@ fn tool_definitions() -> Vec<Value> {
             "Delete a task (requires the delete permission).",
             obj(json!({ "task_id": { "type": "string" } }), json!(["task_id"])),
         ),
-    ]
+    ];
+
+    // Every project-specific tool accepts an optional project id. Workspace
+    // tokens must pass it when they can access more than one project.
+    for item in &mut tools {
+        if item["name"] == "list_projects" {
+            continue;
+        }
+        if let Some(properties) = item["inputSchema"]["properties"].as_object_mut() {
+            properties.insert(
+                "project_id".to_string(),
+                json!({
+                    "type": "string",
+                    "description": "Project id from list_projects. Optional for single-project tokens; required when the token can access several projects."
+                }),
+            );
+        }
+    }
+
+    tools
 }
 
 fn arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
@@ -467,6 +556,225 @@ async fn task_json(pool: &sqlx::SqlitePool, task: &Task) -> AppResult<Value> {
     }))
 }
 
+#[derive(Debug, Clone)]
+struct ProjectRef {
+    id: String,
+    name: String,
+}
+
+async fn accessible_projects(
+    pool: &sqlx::SqlitePool,
+    user_id: &str,
+    is_admin: bool,
+) -> AppResult<Vec<ProjectRef>> {
+    let rows = sqlx::query_as::<_, (String, String)>(
+        r#"SELECT p.id, p.name FROM projects p
+           WHERE p.owner_id = ?
+              OR EXISTS (SELECT 1 FROM project_members pm
+                         WHERE pm.project_id = p.id AND pm.user_id = ?)
+              OR ? = 1
+           ORDER BY p.created_at"#,
+    )
+    .bind(user_id)
+    .bind(user_id)
+    .bind(is_admin)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, name)| ProjectRef { id, name })
+        .collect())
+}
+
+async fn resolve_project(
+    pool: &sqlx::SqlitePool,
+    agent: &AgentIdentity,
+    args: &Value,
+) -> AppResult<(String, String)> {
+    let requested = arg(args, "project_id");
+
+    if agent.kind == "project" {
+        if let Some(id) = requested {
+            if id != agent.project_id {
+                return Err(AppError::not_found("Project not found or not accessible"));
+            }
+        }
+        return Ok((agent.project_id.clone(), agent.project_name.clone()));
+    }
+
+    let user_id = agent
+        .owner_id
+        .as_deref()
+        .ok_or_else(|| AppError::forbidden("This token is not linked to a user"))?;
+    let projects = accessible_projects(pool, user_id, agent.is_admin).await?;
+    if projects.is_empty() {
+        return Err(AppError::forbidden(
+            "This token cannot access any projects. Ask an administrator for project access.",
+        ));
+    }
+
+    if let Some(id) = requested {
+        return projects
+            .into_iter()
+            .find(|project| project.id == id)
+            .map(|project| (project.id, project.name))
+            .ok_or_else(|| AppError::not_found("Project not found or not accessible"));
+    }
+
+    if projects.len() == 1 {
+        let project = projects.into_iter().next().unwrap();
+        return Ok((project.id, project.name));
+    }
+
+    Err(AppError::bad_request(
+        "This token can access multiple projects. Call list_projects, then pass project_id to this tool.",
+    ))
+}
+
+async fn list_projects_value(pool: &sqlx::SqlitePool, agent: &AgentIdentity) -> AppResult<Value> {
+    if agent.kind == "project" {
+        let task_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tasks WHERE project_id = ?")
+            .bind(&agent.project_id)
+            .fetch_one(pool)
+            .await?;
+        let open_questions: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM questions WHERE project_id = ? AND status = 'open'",
+        )
+        .bind(&agent.project_id)
+        .fetch_one(pool)
+        .await?;
+        return Ok(json!({
+            "projects": [{
+                "id": agent.project_id,
+                "name": agent.project_name,
+                "description": "",
+                "role": "agent",
+                "task_count": task_count,
+                "open_questions": open_questions,
+            }]
+        }));
+    }
+
+    let user_id = agent
+        .owner_id
+        .as_deref()
+        .ok_or_else(|| AppError::forbidden("This token is not linked to a user"))?;
+    let rows = sqlx::query_as::<_, (String, String, String, String, i64, i64)>(
+        r#"SELECT p.id, p.name, p.description,
+                  CASE WHEN p.owner_id = ? THEN 'owner'
+                       WHEN ? = 1 THEN 'admin'
+                       ELSE COALESCE((SELECT pm.role FROM project_members pm
+                                      WHERE pm.project_id = p.id AND pm.user_id = ?), 'member')
+                  END AS role,
+                  (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id) AS task_count,
+                  (SELECT COUNT(*) FROM questions q WHERE q.project_id = p.id AND q.status = 'open') AS open_questions
+           FROM projects p
+           WHERE p.owner_id = ?
+              OR EXISTS (SELECT 1 FROM project_members pm
+                         WHERE pm.project_id = p.id AND pm.user_id = ?)
+              OR ? = 1
+           ORDER BY p.created_at"#,
+    )
+    .bind(user_id)
+    .bind(agent.is_admin)
+    .bind(user_id)
+    .bind(user_id)
+    .bind(user_id)
+    .bind(agent.is_admin)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(json!({
+        "projects": rows.into_iter().map(|(id, name, description, role, task_count, open_questions)| json!({
+            "id": id,
+            "name": name,
+            "description": description,
+            "role": role,
+            "task_count": task_count,
+            "open_questions": open_questions,
+        })).collect::<Vec<_>>()
+    }))
+}
+
+async fn next_task_for_project(
+    state: &AppState,
+    agent: &AgentIdentity,
+    args: &Value,
+) -> AppResult<Value> {
+    let pool = &state.pool;
+    let perms = agent.perms();
+    need(perms.read, "Your token does not allow reading")?;
+    let all_lists = lists(pool, &agent.project_id).await?;
+    let normal: std::collections::HashSet<String> = all_lists
+        .iter()
+        .filter(|l| l.kind == "normal")
+        .map(|l| l.id.clone())
+        .collect();
+    let mut tasks = tasks_for_project(pool, &agent.project_id).await?;
+    tasks.retain(|t| {
+        normal.contains(&t.list_id)
+            && (t.assignee_agent_id.is_none()
+                || t.assignee_agent_id.as_deref() == Some(agent.id.as_str()))
+    });
+    // Prefer earlier lists (Backlog), then position.
+    tasks.sort_by(|a, b| {
+        let a_pos = all_lists
+            .iter()
+            .position(|l| l.id == a.list_id)
+            .unwrap_or(0);
+        let b_pos = all_lists
+            .iter()
+            .position(|l| l.id == b.list_id)
+            .unwrap_or(0);
+        a_pos.cmp(&b_pos).then(a.position.total_cmp(&b.position))
+    });
+    let Some(task) = tasks.into_iter().next() else {
+        return Ok(json!({ "task": null, "message": "No available tasks in normal lists." }));
+    };
+    let claim_it = args.get("claim").and_then(|v| v.as_bool()).unwrap_or(true);
+    if claim_it {
+        let value = claim(pool, agent, &task).await?;
+        Ok(
+            json!({ "task": value, "claimed": true, "project_id": agent.project_id, "project_name": agent.project_name }),
+        )
+    } else {
+        Ok(
+            json!({ "task": task_json(pool, &task).await?, "claimed": false, "project_id": agent.project_id, "project_name": agent.project_name }),
+        )
+    }
+}
+
+async fn next_task_any_project(
+    state: &AppState,
+    agent: &AgentIdentity,
+    args: &Value,
+) -> AppResult<Value> {
+    let user_id = agent
+        .owner_id
+        .as_deref()
+        .ok_or_else(|| AppError::forbidden("This token is not linked to a user"))?;
+    let projects = accessible_projects(&state.pool, user_id, agent.is_admin).await?;
+    if projects.is_empty() {
+        return Err(AppError::forbidden(
+            "This token cannot access any projects. Ask an administrator for project access.",
+        ));
+    }
+    for project in projects {
+        let mut scoped = agent.clone();
+        scoped.project_id = project.id;
+        scoped.project_name = project.name;
+        let result = next_task_for_project(state, &scoped, args).await?;
+        if result
+            .get("task")
+            .map(|task| !task.is_null())
+            .unwrap_or(false)
+        {
+            return Ok(result);
+        }
+    }
+    Ok(json!({ "task": null, "message": "No available tasks in any accessible project." }))
+}
+
 async fn dispatch(
     state: &AppState,
     agent: &AgentIdentity,
@@ -475,6 +783,34 @@ async fn dispatch(
 ) -> AppResult<Value> {
     let pool = &state.pool;
     let perms = agent.perms();
+
+    if name == "list_projects" {
+        need(perms.read, "Your token does not allow reading")?;
+        return list_projects_value(pool, agent).await;
+    }
+
+    if agent.kind == "workspace" && name == "next_task" && arg(args, "project_id").is_none() {
+        return next_task_any_project(state, agent, args).await;
+    }
+
+    if agent.kind == "workspace" && name == "project_info" && arg(args, "project_id").is_none() {
+        need(perms.read, "Your token does not allow reading")?;
+        let projects = list_projects_value(pool, agent).await?;
+        return Ok(json!({
+            "agent": agent.name,
+            "permissions": perms,
+            "projects": projects["projects"],
+            "message": "Pass project_id to project_info or any other tool to work in a specific project.",
+        }));
+    }
+
+    let (project_id, project_name) = resolve_project(pool, agent, args).await?;
+    let scoped = AgentIdentity {
+        project_id,
+        project_name,
+        ..agent.clone()
+    };
+    let agent = &scoped;
 
     match name {
         "project_info" => {
@@ -570,45 +906,7 @@ async fn dispatch(
             value["questions"] = serde_json::to_value(questions).unwrap_or_default();
             Ok(value)
         }
-        "next_task" => {
-            need(perms.read, "Your token does not allow reading")?;
-            let all_lists = lists(pool, &agent.project_id).await?;
-            let normal: std::collections::HashSet<String> = all_lists
-                .iter()
-                .filter(|l| l.kind == "normal")
-                .map(|l| l.id.clone())
-                .collect();
-            let mut tasks = tasks_for_project(pool, &agent.project_id).await?;
-            tasks.retain(|t| {
-                normal.contains(&t.list_id)
-                    && (t.assignee_agent_id.is_none()
-                        || t.assignee_agent_id.as_deref() == Some(agent.id.as_str()))
-            });
-            // Prefer earlier lists (Backlog), then position.
-            tasks.sort_by(|a, b| {
-                let a_pos = all_lists
-                    .iter()
-                    .position(|l| l.id == a.list_id)
-                    .unwrap_or(0);
-                let b_pos = all_lists
-                    .iter()
-                    .position(|l| l.id == b.list_id)
-                    .unwrap_or(0);
-                a_pos.cmp(&b_pos).then(a.position.total_cmp(&b.position))
-            });
-            let Some(task) = tasks.into_iter().next() else {
-                return Ok(
-                    json!({ "task": null, "message": "No available tasks in normal lists." }),
-                );
-            };
-            let claim_it = args.get("claim").and_then(|v| v.as_bool()).unwrap_or(true);
-            if claim_it {
-                let value = claim(pool, agent, &task).await?;
-                Ok(json!({ "task": value, "claimed": true }))
-            } else {
-                Ok(json!({ "task": task_json(pool, &task).await?, "claimed": false }))
-            }
-        }
+        "next_task" => next_task_for_project(state, agent, args).await,
         "claim_task" => {
             let task_id =
                 arg(args, "task_id").ok_or_else(|| AppError::bad_request("task_id is required"))?;

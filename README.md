@@ -65,41 +65,49 @@ and foreign keys enabled.
 
 ## Using agents
 
-1. Create a project and add tasks to **Backlog**.
-2. Open the project → **Agents** → create an agent and choose permissions:
-   read, create tasks, move tasks, edit tasks, comment, ask questions, complete
-   tasks, delete tasks.
-3. Copy the token or download the generated OpenCode plugin. The token is shown
-   once; rotate it later to get a new one and a fresh plugin.
-4. Install the plugin. Each project's generated plugin uses a unique folder,
-   plugin id, MCP server name, and command, so multiple projects can coexist on
-   one device:
+### Recommended: one workspace token per device
+
+A workspace token is tied to your user account and can access every project you
+own or belong to. One plugin, one MCP server, all boards.
+
+1. Open **Settings → OpenCode integration → Workspace tokens**.
+2. Create a token and choose permissions: read, create tasks, move tasks, edit
+   tasks, comment, ask questions, complete tasks, delete tasks.
+3. Download the generated plugin and save it as:
 
    ```text
-   <project>/.opencode/plugins/agent-tasks-<suffix>/index.ts
+   .opencode/plugins/agent-tasks/index.ts
    ```
 
-   or globally at `~/.config/opencode/plugins/agent-tasks-<suffix>/index.ts`.
-   Reload OpenCode. The plugin registers a project-specific
-   `agent_tasks_<suffix>` remote MCP server and a `/next-task-<suffix>` command.
-5. Run `/next-task-<suffix>`, or ask the agent to work from the board. It can also connect
-   manually to `https://your-host/mcp` with
-   `Authorization: Bearer <token>` and protocol `legacy`.
+   or globally at `~/.config/opencode/plugins/agent-tasks/index.ts`. Reload
+   OpenCode. The plugin registers the `agent_tasks` MCP server and a
+   `/next-task` command.
+4. Run `/next-task`. The agent calls `list_projects`, then works with a
+   `project_id`; `next_task` without a project id picks work across all
+   accessible projects. Tokens follow your project membership automatically.
+
+### Optional: project-scoped tokens
+
+For restricted bots that must only see one board, open the project →
+**Agents** and create an agent there. These tokens are scoped to that project
+and can also be used on the same device. Their generated plugins use unique
+names (`agent_tasks_<suffix>` and `/next-task-<suffix>`) so they do not collide
+with a workspace plugin.
 
 The MCP server exposes these tools:
 
-`project_info`, `list_lists`, `list_tasks`, `get_task`, `next_task`,
-`claim_task`, `move_task`, `block_task`, `unblock_task`, `complete_task`,
-`update_task`, `add_comment`, `ask_question`, `list_questions`, `create_task`,
-`delete_task`.
+`list_projects`, `project_info`, `list_lists`, `list_tasks`, `get_task`,
+`next_task`, `claim_task`, `move_task`, `block_task`, `unblock_task`,
+`complete_task`, `update_task`, `add_comment`, `ask_question`,
+`list_questions`, `create_task`, `delete_task`.
 
 Suggested agent loop:
 
 ```text
-next_task → work → add_comment
-         → ask_question + block_task (if a decision is needed) → wait
-         → list_questions (read the human answer) → unblock_task
-         → complete_task
+list_projects → next_task → work → add_comment
+              → ask_question + block_task (if a decision is needed) → wait
+              → list_questions (read the human answer) → unblock_task
+              → complete_task
 ```
 
 The **Blocked** list keeps the previous list id, so `unblock_task` returns the

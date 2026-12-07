@@ -1,23 +1,33 @@
 # OpenCode plugin
 
-The service generates a preconfigured `index.ts` for each agent token from the
-**Agents** section of a project (or the admin panel). Each project's plugin has a
-unique folder, plugin id, MCP server name (`agent_tasks_<suffix>`) and command
-(`/next-task-<suffix>`), so several projects can be connected on one device.
-Save it as:
+The recommended setup is one **workspace token** per device. It can access every
+project the owning user can see, and OpenCode installs only one plugin.
+
+Create it in **Settings → OpenCode integration → Workspace tokens**, then save
+the generated file as:
 
 ```text
-<project>/.opencode/plugins/agent-tasks-<suffix>/index.ts
+<project>/.opencode/plugins/agent-tasks/index.ts
 ```
 
 or globally:
 
 ```text
-~/.config/opencode/plugins/agent-tasks-<suffix>/index.ts
+~/.config/opencode/plugins/agent-tasks/index.ts
 ```
 
-Then reload OpenCode. The plugin registers a remote MCP server pointing at
-`<PUBLIC_URL>/mcp`, authenticating with the scoped agent token.
+Reload OpenCode. The plugin registers a remote MCP server named `agent_tasks`
+pointing at `<PUBLIC_URL>/mcp`, authenticating with the workspace token. It also
+adds `/next-task`. The agent calls `list_projects`, passes `project_id` to
+project-specific tools, and can call `next_task` without a project id to pick
+work across all accessible projects.
+
+## Project-scoped plugins
+
+For restricted bots, create an agent under a project's **Agents** panel. Its
+plugin is scoped to one project and uses unique names
+(`agent_tasks_<suffix>`, `/next-task-<suffix>`) so it can coexist with the
+workspace plugin and other project plugins.
 
 `agent-tasks.ts` in this directory is the environment-configured template for
 manual installs:
