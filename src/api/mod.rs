@@ -30,6 +30,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/projects/{id}/members", post(projects::add_member))
         .route("/projects/{id}/start", post(agent_sessions::start_project))
+        .route("/plugin/config", get(agents::get_plugin_config))
         .route("/agent/assign", post(agent_sessions::assign_session))
         .route("/agent/poll", get(agent_sessions::poll_session))
         .route(

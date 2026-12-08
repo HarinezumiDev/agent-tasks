@@ -338,6 +338,51 @@ pub async fn get_plugin_by_token(
     Err(AppError::unauthorized("Invalid token"))
 }
 
+pub async fn get_plugin_config(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> AppResult<Json<serde_json::Value>> {
+    let header = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| AppError::unauthorized("Missing Authorization header"))?;
+    let token = header
+        .strip_prefix("Bearer ")
+        .or_else(|| header.strip_prefix("bearer "))
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| AppError::unauthorized("Expected a Bearer token"))?;
+
+    let hash = token_hash(token);
+
+    let is_valid = sqlx::query_scalar::<_, i64>(
+        "SELECT 1 FROM agents WHERE token_hash = ? AND revoked = 0
+         UNION SELECT 1 FROM workspace_agents WHERE token_hash = ? AND revoked = 0",
+    )
+    .bind(&hash)
+    .bind(&hash)
+    .fetch_optional(&state.pool)
+    .await?
+    .is_some();
+
+    if !is_valid {
+        return Err(AppError::unauthorized("Invalid token"));
+    }
+
+    let work_prompt = r#"
+Work autonomously from the Agent Tasks board. Do not ask the user for a prompt.
+Use the MCP tools:
+1. Call `list_projects` to see every project this token can access.
+2. Call `next_task` with a project_id, or without one to pick the next task across all projects.
+3. Read the task, then do the work in this project.
+4. Add a comment with a concise progress update before large changes.
+5. If you need a decision, use OpenCode's native `question` tool — it will appear in the board automatically.
+6. When finished, call `complete_task` and add a final summary comment.
+"#.trim().to_string();
+
+    Ok(Json(json!({ "work_prompt": work_prompt })))
+}
+
 pub async fn create_agent_for(
     pool: &sqlx::SqlitePool,
     project_id: &str,

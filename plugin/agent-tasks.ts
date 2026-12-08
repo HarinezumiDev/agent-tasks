@@ -1,4 +1,4 @@
-// Agent Tasks — OpenCode plugin (environment-configured template)
+// Agent Tasks — OpenCode plugin (environment-configured thin wrapper)
 //
 // The web UI generates a preconfigured copy of this plugin containing your
 // agent token. This template is for manual installs.
@@ -10,26 +10,38 @@
 //   AGENT_TASKS_TOKEN=<agent token>
 //
 // Reload OpenCode. The plugin registers the `agent_tasks` MCP server,
-// `/next-task`, `/agent-tasks-assign` and `/agent-tasks-update`.
+// `/next-task`, `/agent-tasks-assign` — all prompts fetched from server at runtime.
 //
-// `/agent-tasks-assign <project>` attaches the current OpenCode session to a
-// board so the web Start button can wake it later.
+// This plugin NEVER needs manual updates. When the server changes, the plugin
+// automatically uses the new prompts and logic on the next command execution.
 
 import { Plugin } from "@opencode/plugin"
 
 const BASE_URL = (process.env.AGENT_TASKS_URL ?? "http://localhost:3000").replace(/\/$/, "")
 const TOKEN = process.env.AGENT_TASKS_TOKEN ?? ""
 
-const WORK_PROMPT = [
-  "Work autonomously from the Agent Tasks board. Do not ask the user for a prompt.",
-  "Use the `agent_tasks` MCP tools:",
-  "1. Call `list_projects` to see every project this token can access.",
-  "2. Call `next_task` with a project_id, or without one to pick the next task across all projects.",
-  "3. Read the task, then do the work in this project.",
-  "4. Add a comment with a concise progress update before large changes.",
-  "5. If you need a decision, use OpenCode's native `question` tool — it will appear in the board automatically.",
-  "6. When finished, call `complete_task` and add a final summary comment.",
-].join("\n")
+async function fetchWorkPrompt(ctx: any): Promise<string> {
+  try {
+    const resp = await fetch(`${BASE_URL}/api/plugin/config`, {
+      headers: { Authorization: `Bearer ${TOKEN}` }
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    return data.work_prompt || "";
+  } catch (e) {
+    console.error("Failed to fetch work prompt:", e);
+    return [
+      "Work autonomously from the Agent Tasks board. Do not ask the user for a prompt.",
+      "Use the `agent_tasks` MCP tools:",
+      "1. Call `list_projects` to see every project this token can access.",
+      "2. Call `next_task` with a project_id, or without one to pick the next task across all projects.",
+      "3. Read the task, then do the work in this project.",
+      "4. Add a comment with a concise progress update before large changes.",
+      "5. If you need a decision, use OpenCode's native `question` tool — it will appear in the board automatically.",
+      "6. When finished, call `complete_task` and add a final summary comment.",
+    ].join("\n");
+  }
+}
 
 export default Plugin.define({
   id: "agent-tasks",
@@ -80,7 +92,8 @@ export default Plugin.define({
           if (!resp.ok) continue
           const data = await resp.json()
           if (data.pending_start) {
-            await ctx.session.prompt({ sessionID, text: WORK_PROMPT })
+            const prompt = await fetchWorkPrompt(ctx)
+            await ctx.session.prompt({ sessionID, text: prompt })
           }
         } catch (error) {
           console.error("agent-tasks poll failed", error)
@@ -94,11 +107,12 @@ export default Plugin.define({
         name: "next-task",
         description: "Claim the next task from the Agent Tasks board and start working",
         execute: async ({ sessionID, prompt, delivery }) => {
+          const workPrompt = await fetchWorkPrompt(ctx)
           await ctx.session.prompt({
             ...prompt,
             sessionID,
             delivery,
-            text: WORK_PROMPT + (prompt.text ? `\n\nAdditional context from the user: ${prompt.text}` : ""),
+            text: workPrompt + (prompt.text ? `\n\nAdditional context from the user: ${prompt.text}` : ""),
           })
         },
       })
@@ -132,32 +146,6 @@ export default Plugin.define({
             }
           } catch (e) {
             await ctx.session.synthetic({ sessionID, text: `❌ Failed to assign session: ${e.message}` })
-          }
-        },
-      })
-
-      editor.add({
-        name: "agent-tasks-update",
-        description: "Fetch the latest Agent Tasks plugin from the server",
-        execute: async ({ sessionID, prompt, delivery }) => {
-          try {
-            const resp = await fetch(`${BASE_URL}/api/plugin/update`, {
-              headers: { Authorization: `Bearer ${TOKEN}` }
-            });
-            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-            const data = await resp.json();
-            if (data.plugin) {
-              try {
-                await navigator.clipboard.writeText(data.plugin);
-                return "✅ Plugin updated! Copied to clipboard. Paste into your plugin file and reload OpenCode.\n\nPlugin saved to: " + data.plugin_install_path;
-              } catch {
-                return "✅ Plugin fetched! Copy the code below and paste into your plugin file:\n\n```typescript\n" + data.plugin + "\n```\n\nFile: " + data.plugin_install_path;
-              }
-            } else {
-              throw new Error("No plugin in response");
-            }
-          } catch (e) {
-            return `❌ Failed to update plugin: ${e.message}`;
           }
         },
       })
