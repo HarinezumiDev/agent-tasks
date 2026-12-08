@@ -459,6 +459,7 @@ function taskTitleById(tasks, id) {
 function taskCard(task, project) {
   const list = project.lists.find((item) => item.id === task.list_id);
   const blocked = list?.kind === 'blocked';
+  const isActiveList = list && ['normal', 'backlog', 'in-progress'].includes(list.kind);
   const assignee = task.assignee_agent_name || task.assignee_name;
   const blockedBy = (task.blocked_by || []).map((value) => taskTitleById(project.tasks, value)).filter(Boolean);
   const due = task.due_date ? `<span>${icon('clock')}${fmtDate(task.due_date)}</span>` : '';
@@ -475,7 +476,7 @@ function taskCard(task, project) {
         ${blocked ? `<span class="card-badge warn">${icon('alert')}</span>` : ''}
       </div>
     </div>
-    ${task.assignee_agent_name ? `<div class="agent-active"><span class="agent-dot"></span><span class="tiny">${esc(task.assignee_agent_name)} working</span></div>` : ''}
+    ${task.assignee_agent_name && isActiveList ? `<div class="agent-active"><span class="agent-dot"></span><span class="tiny">${esc(task.assignee_agent_name)} working</span></div>` : ''}
   </div>`;
 }
 
@@ -521,6 +522,14 @@ function renderProjectView() {
       }
     }
     return `<div class="agent-status-panel">
+      <div class="agent-status-header">
+        <span>${icon('bot')} Agents</span>
+        <span class="status-legend">
+          <span class="legend-item"><span class="status-dot status-online"></span>Online</span>
+          <span class="legend-item"><span class="status-dot status-idle"></span>Idle</span>
+          <span class="legend-item"><span class="status-dot status-offline"></span>Offline</span>
+        </span>
+      </div>
       ${project.agents.map((agent) => {
         const assignedCount = agentTaskCounts.get(agent.name) || 0;
         const status = agent.status || 'offline';
@@ -530,6 +539,7 @@ function renderProjectView() {
         const showStartBtn = canManage && assignedCount > 0 && isInactive && status !== 'revoked';
         return `<div class="agent-status-row">
           <span class="status-dot ${statusClass}" title="${statusLabel}"></span>
+          <span class="status-label">${statusLabel}</span>
           <span class="agent-name">${esc(agent.name)}</span>
           ${assignedCount > 0 ? `<span class="agent-task-count">${assignedCount} task${assignedCount > 1 ? 's' : ''}</span>` : ''}
           ${showStartBtn ? `<button class="btn btn-sm btn-primary agent-start-btn" type="button" data-action="start-agent-task" data-agent="${esc(agent.name)}">${icon('play')} Start</button>` : ''}
@@ -556,7 +566,6 @@ function renderProjectView() {
     </div></div>
     ${agentStatusPanel}
     <div class="row" style="margin-top:14px;color:var(--faint);font-size:10.5px">
-      <span>${icon('bot')} Agents connect per project via MCP and can move work, ask questions and block tasks.</span>
       <span style="margin-left:auto">Updated ${fmtAgo(p.updated_at)}</span>
     </div>
   </div>`;
