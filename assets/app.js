@@ -511,13 +511,32 @@ function renderProjectView() {
     </section>`;
   }).join('');
 
-  const activeAgentTasks = project.tasks.filter((t) => t.assignee_agent_name);
-  const agentsByTask = new Map();
-  for (const task of activeAgentTasks) {
-    if (!agentsByTask.has(task.assignee_agent_name)) agentsByTask.set(task.assignee_agent_name, []);
-    agentsByTask.get(task.assignee_agent_name).push(task);
-  }
-  const agentPanel = agentsByTask.size ? `<div class="agent-panel"><div class="agent-panel-head">${icon('bot')} Active agents</div>${[...agentsByTask.entries()].map(([agent, tasks]) => `<div class="agent-row"><div class="agent-info"><div class="avatar agent">${esc(initials(agent))}</div><div><div class="strong">${esc(agent)}</div><div class="tiny faint">${tasks.length} task${tasks.length > 1 ? 's' : ''}</div></div></div><div class="agent-tasks">${tasks.map((t) => `<span class="agent-task" data-action="open-task" data-id="${esc(t.id)}">${esc(t.title)}</span>`).join('')}</div><button class="btn btn-primary agent-start-btn" type="button" data-action="start-agent-task" data-agent="${esc(agent)}">${icon('play')} Start</button></div>`).join('')}</div>` : '';
+  // Build agent status panel - show all project agents with real-time status
+  const agentStatusPanel = project.agents.length ? (() => {
+    const agentTaskCounts = new Map();
+    for (const task of project.tasks) {
+      if (task.assignee_agent_name) {
+        const count = agentTaskCounts.get(task.assignee_agent_name) || 0;
+        agentTaskCounts.set(task.assignee_agent_name, count + 1);
+      }
+    }
+    return `<div class="agent-status-panel">
+      ${project.agents.map((agent) => {
+        const assignedCount = agentTaskCounts.get(agent.name) || 0;
+        const status = agent.status || 'offline';
+        const isInactive = status === 'offline' || status === 'idle';
+        const statusLabel = status === 'online' ? 'Online' : status === 'idle' ? 'Idle' : status === 'revoked' ? 'Revoked' : 'Offline';
+        const statusClass = status === 'online' ? 'status-online' : status === 'idle' ? 'status-idle' : status === 'revoked' ? 'status-revoked' : 'status-offline';
+        const showStartBtn = canManage && assignedCount > 0 && isInactive && status !== 'revoked';
+        return `<div class="agent-status-row">
+          <span class="status-dot ${statusClass}" title="${statusLabel}"></span>
+          <span class="agent-name">${esc(agent.name)}</span>
+          ${assignedCount > 0 ? `<span class="agent-task-count">${assignedCount} task${assignedCount > 1 ? 's' : ''}</span>` : ''}
+          ${showStartBtn ? `<button class="btn btn-sm btn-primary agent-start-btn" type="button" data-action="start-agent-task" data-agent="${esc(agent.name)}">${icon('play')} Start</button>` : ''}
+        </div>`;
+      }).join('')}
+    </div>`;
+  })() : '';
 
   const content = `<div class="content">
     <div class="page-head">
@@ -535,7 +554,7 @@ function renderProjectView() {
     <div class="board-wrap"><div class="board">${columns}
       <div class="add-column"><button class="btn" type="button" data-action="add-list">${icon('plus')} Add list</button></div>
     </div></div>
-    ${agentPanel}
+    ${agentStatusPanel}
     <div class="row" style="margin-top:14px;color:var(--faint);font-size:10.5px">
       <span>${icon('bot')} Agents connect per project via MCP and can move work, ask questions and block tasks.</span>
       <span style="margin-left:auto">Updated ${fmtAgo(p.updated_at)}</span>
@@ -691,22 +710,22 @@ function openAgentsModal() {
   }
   const rows = project.agents.map((agent) => {
     const assignedCount = agentTaskCounts.get(agent.name) || 0;
-    const isInactive = !agent.last_used_at || (Date.now() - new Date(agent.last_used_at).getTime()) > 10 * 60 * 1000;
-    return `<div class="list-item">
-    <div class="avatar agent" style="color:${agent.revoked ? 'var(--red)' : 'var(--accent)'}">${esc(initials(agent.name))}</div>
-    <div class="grow">
-      <div class="row"><span class="strong">${esc(agent.name)}</span>${agent.revoked ? '<span class="badge red">revoked</span>' : (isInactive ? '<span class="badge orange">inactive</span>' : '<span class="badge green"><span class="dot"></span>active</span>')}</div>
-      <div class="tiny faint mono">${esc(agent.token_prefix)} · ${esc(permissionsSummary(agent.permissions))}</div>
-      <div class="tiny faint">Last used: ${agent.last_used_at ? fmtAgo(agent.last_used_at) : 'never'}</div>
-      ${assignedCount ? `<div class="tiny" style="color:var(--accent)">${icon('clipboard')}${assignedCount} assigned task${assignedCount > 1 ? 's' : ''}</div>` : ''}
-    </div>
-    ${canManage ? `<div class="row" style="gap:4px;flex-wrap:wrap;justify-content:flex-end">
-      <button class="btn btn-sm" type="button" data-action="edit-agent" data-id="${esc(agent.id)}">${icon('settings')} Permissions</button>
-      ${agent.revoked ? '' : `<button class="btn btn-sm" type="button" data-action="rotate-agent-confirm" data-id="${esc(agent.id)}">${icon('key')} New token</button>
-      ${assignedCount && isInactive ? `<button class="btn btn-sm btn-primary" type="button" data-action="start-agent" data-id="${esc(agent.id)}">${icon('play')} Start agent</button>` : ''}
-      <button class="btn btn-sm btn-danger" type="button" data-action="revoke-agent" data-id="${esc(agent.id)}">Revoke</button>`}
-    </div>` : ''}
-  </div>`;
+    const status = agent.status || 'offline';
+    const isInactive = status === 'offline' || status === 'idle';
+    const statusLabel = status === 'online' ? 'Online' : status === 'idle' ? 'Idle' : status === 'revoked' ? 'Revoked' : 'Offline';
+    const statusClass = status === 'online' ? 'status-online' : status === 'idle' ? 'status-idle' : status === 'revoked' ? 'status-revoked' : 'status-offline';
+    return `<div class="agent-modal-row">
+      <span class="status-dot ${statusClass}" title="${statusLabel}"></span>
+      <span class="agent-name">${esc(agent.name)}</span>
+      <span class="agent-meta">${esc(agent.token_prefix)} · ${esc(permissionsSummary(agent.permissions))}</span>
+      ${assignedCount > 0 ? `<span class="agent-task-count">${assignedCount} task${assignedCount > 1 ? 's' : ''}</span>` : ''}
+      ${canManage ? `<div class="agent-actions">
+        <button class="btn btn-sm" type="button" data-action="edit-agent" data-id="${esc(agent.id)}">${icon('settings')}</button>
+        ${agent.revoked ? '' : `<button class="btn btn-sm" type="button" data-action="rotate-agent-confirm" data-id="${esc(agent.id)}">${icon('key')}</button>
+        ${assignedCount > 0 && isInactive ? `<button class="btn btn-sm btn-primary" type="button" data-action="start-agent-task" data-agent="${esc(agent.name)}">${icon('play')} Start</button>` : ''}
+        <button class="btn btn-sm btn-danger" type="button" data-action="revoke-agent" data-id="${esc(agent.id)}">${icon('trash')}</button>`}
+      </div>` : ''}
+    </div>`;
   }).join('');
 
   openModal(`${modalHead('Agents', project.project.name)}<div class="modal-body col">
@@ -724,19 +743,21 @@ function openAgentsModal() {
 async function openWorkspaceAgentsModal() {
   const data = await api('/workspace/agents');
   state.workspaceAgents = data.agents || [];
-  const rows = state.workspaceAgents.map((agent) => `<div class="list-item">
-    <div class="avatar agent" style="color:${agent.revoked ? 'var(--red)' : 'var(--accent)'}">${esc(initials(agent.name))}</div>
-    <div class="grow">
-      <div class="row"><span class="strong">${esc(agent.name)}</span>${agent.revoked ? '<span class="badge red">revoked</span>' : '<span class="badge green"><span class="dot"></span>active</span>'}</div>
-      <div class="tiny faint mono">${esc(agent.token_prefix)} · ${esc(permissionsSummary(agent.permissions))}</div>
-      <div class="tiny faint">Last used: ${agent.last_used_at ? fmtAgo(agent.last_used_at) : 'never'}</div>
-    </div>
-    <div class="row" style="gap:4px;flex-wrap:wrap;justify-content:flex-end">
-      <button class="btn btn-sm" type="button" data-action="edit-workspace-agent" data-id="${esc(agent.id)}">${icon('settings')} Permissions</button>
-      ${agent.revoked ? '' : `<button class="btn btn-sm" type="button" data-action="rotate-workspace-agent-confirm" data-id="${esc(agent.id)}">${icon('key')} New token</button>
-      <button class="btn btn-sm btn-danger" type="button" data-action="revoke-workspace-agent" data-id="${esc(agent.id)}">Revoke</button>`}
-    </div>
-  </div>`).join('');
+  const rows = state.workspaceAgents.map((agent) => {
+    const status = agent.status || 'offline';
+    const statusLabel = status === 'online' ? 'Online' : status === 'idle' ? 'Idle' : status === 'revoked' ? 'Revoked' : 'Offline';
+    const statusClass = status === 'online' ? 'status-online' : status === 'idle' ? 'status-idle' : status === 'revoked' ? 'status-revoked' : 'status-offline';
+    return `<div class="agent-modal-row">
+      <span class="status-dot ${statusClass}" title="${statusLabel}"></span>
+      <span class="agent-name">${esc(agent.name)}</span>
+      <span class="agent-meta">${esc(agent.token_prefix)} · ${esc(permissionsSummary(agent.permissions))}</span>
+      <div class="agent-actions">
+        <button class="btn btn-sm" type="button" data-action="edit-workspace-agent" data-id="${esc(agent.id)}">${icon('settings')}</button>
+        ${agent.revoked ? '' : `<button class="btn btn-sm" type="button" data-action="rotate-workspace-agent-confirm" data-id="${esc(agent.id)}">${icon('key')}</button>
+        <button class="btn btn-sm btn-danger" type="button" data-action="revoke-workspace-agent" data-id="${esc(agent.id)}">${icon('trash')}</button>`}
+      </div>
+    </div>`;
+  }).join('');
 
   openModal(`${modalHead('Workspace tokens', 'OpenCode access across projects')}<div class="modal-body col">
     <div class="warn-box">One workspace token gives OpenCode access to every project you own or belong to. It follows your project membership automatically. Tokens are shown only once; rotate one to replace an installed plugin.</div>

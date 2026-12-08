@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
@@ -228,11 +229,14 @@ pub struct WorkspaceAgent {
     pub revoked: bool,
     pub plugin_command: String,
     pub plugin_server: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
 }
 
 impl From<WorkspaceAgentRow> for WorkspaceAgent {
     fn from(row: WorkspaceAgentRow) -> Self {
         let permissions = serde_json::from_str(&row.permissions).unwrap_or_default();
+        let status = compute_agent_status(row.last_used_at.as_deref(), row.revoked);
         Self {
             id: row.id,
             user_id: row.user_id,
@@ -244,6 +248,7 @@ impl From<WorkspaceAgentRow> for WorkspaceAgent {
             revoked: row.revoked,
             plugin_command: "next-task".to_string(),
             plugin_server: "agent_tasks".to_string(),
+            status: Some(status),
         }
     }
 }
@@ -262,6 +267,8 @@ pub struct Agent {
     pub revoked: bool,
     pub plugin_command: String,
     pub plugin_server: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
 }
 
 fn project_suffix(project_id: &str) -> String {
@@ -277,6 +284,7 @@ impl From<AgentRow> for Agent {
     fn from(row: AgentRow) -> Self {
         let permissions = serde_json::from_str(&row.permissions).unwrap_or_default();
         let suffix = project_suffix(&row.project_id);
+        let status = compute_agent_status(row.last_used_at.as_deref(), row.revoked);
         Self {
             id: row.id,
             project_id: row.project_id,
@@ -290,7 +298,29 @@ impl From<AgentRow> for Agent {
             revoked: row.revoked,
             plugin_command: format!("next-task-{}", suffix),
             plugin_server: format!("agent_tasks_{}", suffix),
+            status: Some(status),
         }
+    }
+}
+
+fn compute_agent_status(last_used: Option<&str>, revoked: bool) -> String {
+    if revoked {
+        return "revoked".to_string();
+    }
+    let Some(last) = last_used else {
+        return "offline".to_string();
+    };
+    let Ok(then) = chrono::DateTime::parse_from_rfc3339(last) else {
+        return "offline".to_string();
+    };
+    let now = chrono::Utc::now();
+    let secs = (now - then.with_timezone(&chrono::Utc)).num_seconds();
+    if secs < 30 {
+        "online".to_string()
+    } else if secs < 5 * 60 {
+        "idle".to_string()
+    } else {
+        "offline".to_string()
     }
 }
 
