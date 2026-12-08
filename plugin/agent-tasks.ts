@@ -27,7 +27,7 @@ const WORK_PROMPT = [
   "2. Call `next_task` with a project_id, or without one to pick the next task across all projects.",
   "3. Read the task, then do the work in this project.",
   "4. Add a comment with a concise progress update before large changes.",
-  "5. If you need a decision, call `ask_question` and then `block_task` with the reason. Stop and wait; the answer will appear in the board.",
+  "5. If you need a decision, use OpenCode's native `question` tool — it will appear in the board automatically.",
   "6. When finished, call `complete_task` and add a final summary comment.",
 ].join("\n")
 
@@ -43,6 +43,26 @@ export default Plugin.define({
         headers: { Authorization: `Bearer ${TOKEN}` },
       })
     })
+
+    // Sync OpenCode's native `question` tool to Agent Tasks board.
+    ctx.tool.hook("execute.before", async (input) => {
+      if (input.tool === "question") {
+        const { sessionID, args } = input;
+        const question = args?.question || args?.text || "";
+        const projectId = args?.project_id;
+        if (!question) return;
+        try {
+          const resp = await fetch(`${BASE_URL}/api/questions/opencode`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ session_id: sessionID, question, project_id: projectId }),
+          });
+          if (!resp.ok) console.error("Failed to sync question to Agent Tasks:", await resp.text());
+        } catch (e) {
+          console.error("Question sync error:", e);
+        }
+      }
+    });
 
     // Sessions assigned to a board are polled for Start signals.
     const stored = await ctx.storage.get("assigned_sessions")

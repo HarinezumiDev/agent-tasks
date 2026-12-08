@@ -1,9 +1,11 @@
 use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
 use axum::Json;
+use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashMap;
 
-use crate::auth::{require_project_access, AuthUser};
+use crate::auth::{require_project_access, token_hash, AuthUser};
 use crate::error::{AppError, AppResult};
 use crate::models::{
     AnswerQuestionRequest, Comment, CreateCommentRequest, CreateQuestionRequest, CreateTaskRequest,
@@ -592,6 +594,111 @@ pub async fn ask_question(
         &format!("Question on {}", task.title),
         text,
         &format!("#/tasks/{id}"),
+    )
+    .await;
+
+    let question = sqlx::query_as::<_, Question>(
+        "SELECT id, project_id, task_id, author_type, author_id, author_name, body, status, answer, answered_by, answered_at, created_at FROM questions WHERE id = ?",
+    )
+    .bind(&question_id)
+    .fetch_one(&state.pool)
+    .await?;
+
+    Ok(Json(json!({ "question": question })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OpencodeQuestionRequest {
+    pub session_id: String,
+    pub question: String,
+    pub project_id: Option<String>,
+}
+
+pub async fn ask_question_opencode(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<OpencodeQuestionRequest>,
+) -> AppResult<Json<serde_json::Value>> {
+    let header = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| AppError::unauthorized("Missing Authorization header"))?;
+    let token = header
+        .strip_prefix("Bearer ")
+        .or_else(|| header.strip_prefix("bearer "))
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| AppError::unauthorized("Expected a Bearer token"))?;
+
+    let hash = token_hash(token);
+
+    let (agent_id, project_id, _owner_id, agent_name) =
+        if let Some((id, project_id, owner_id, name)) =
+            sqlx::query_as::<_, (String, String, Option<String>, String)>(
+                "SELECT a.id, a.project_id, a.created_by, a.name
+             FROM agents a WHERE a.token_hash = ? AND a.revoked = 0",
+            )
+            .bind(&hash)
+            .fetch_optional(&state.pool)
+            .await?
+        {
+            (id, project_id, owner_id, name)
+        } else if let Some((id, user_id, name)) = sqlx::query_as::<_, (String, String, String)>(
+            "SELECT id, user_id, name FROM workspace_agents WHERE token_hash = ? AND revoked = 0",
+        )
+        .bind(&hash)
+        .fetch_optional(&state.pool)
+        .await?
+        {
+            let pid = body
+                .project_id
+                .ok_or_else(|| AppError::bad_request("project_id required for workspace token"))?;
+            (id, pid, Some(user_id), name)
+        } else {
+            return Err(AppError::unauthorized("Invalid agent token"));
+        };
+
+    let question_text = body.question.trim();
+    if question_text.is_empty() {
+        return Err(AppError::bad_request("Question cannot be empty"));
+    }
+
+    let question_id = short_id("qst");
+    let now = now_iso();
+
+    sqlx::query(
+        "INSERT INTO questions(id, project_id, task_id, author_type, author_id, author_name, body, status, created_at)
+         VALUES(?, ?, NULL, 'agent', ?, ?, ?, 'open', ?)",
+    )
+    .bind(&question_id)
+    .bind(&project_id)
+    .bind(&agent_id)
+    .bind(&agent_name)
+    .bind(question_text)
+    .bind(&now)
+    .execute(&state.pool)
+    .await?;
+
+    add_activity(
+        &state.pool,
+        &project_id,
+        None,
+        "agent",
+        Some(&agent_id),
+        &agent_name,
+        "question_asked",
+        &crate::util::truncate(question_text, 120),
+    )
+    .await;
+
+    notify_project(
+        &state.pool,
+        &project_id,
+        None,
+        "question",
+        &format!("Question from {}", agent_name),
+        question_text,
+        &format!("#/projects/{project_id}"),
     )
     .await;
 

@@ -31,7 +31,6 @@ pub async fn summaries_for(
         r#"SELECT p.id, p.name, p.description, p.owner_id, p.created_at, p.updated_at,
                   CASE
                     WHEN p.owner_id = ? THEN 'owner'
-                    WHEN ? = 'admin' THEN 'admin'
                     ELSE COALESCE(pm.role, 'member')
                   END AS role,
                   (SELECT COUNT(*) FROM project_members m WHERE m.project_id = p.id) + 1 AS member_count,
@@ -39,15 +38,13 @@ pub async fn summaries_for(
                   (SELECT COUNT(*) FROM questions q WHERE q.project_id = p.id AND q.status = 'open') AS open_questions
            FROM projects p
            LEFT JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = ?
-           WHERE p.owner_id = ? OR pm.user_id = ? OR ? = 'admin'
+           WHERE p.owner_id = ? OR pm.user_id = ?
            ORDER BY p.updated_at DESC"#,
     )
     .bind(&user.id)
-    .bind(&user.role)
     .bind(&user.id)
     .bind(&user.id)
     .bind(&user.id)
-    .bind(&user.role)
     .fetch_all(pool)
     .await?;
 
