@@ -66,7 +66,14 @@ export default Plugin.define({
             if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
             const data = await resp.json();
             if (data.plugin) {
-              return data.plugin;
+              // Try clipboard (works in GUI/Desktop context)
+              try {
+                await navigator.clipboard.writeText(data.plugin);
+                return "✅ Plugin updated! Copied to clipboard. Paste into your plugin file and reload OpenCode.\n\nPlugin saved to: " + data.plugin_install_path;
+              } catch {
+                // Fallback: return plugin with clear markers for manual copy
+                return "✅ Plugin fetched! Copy the code below and paste into your plugin file:\n\n```typescript\n" + data.plugin + "\n```\n\nFile: " + data.plugin_install_path;
+              }
             } else {
               throw new Error("No plugin in response");
             }

@@ -9,7 +9,8 @@ mod plugin;
 mod state;
 mod util;
 
-use axum::http::{header, StatusCode, Uri};
+use axum::extract::Request;
+use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
@@ -27,7 +28,65 @@ use crate::util::now_iso;
 #[folder = "assets/"]
 struct Assets;
 
-fn index_response() -> Response {
+async fn static_handler(request: Request) -> Response {
+    let uri = request.uri();
+    let headers = request.headers();
+
+    // Force HTTPS: Cloudflare tells us the original scheme via X-Forwarded-Proto.
+    let scheme = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+
+    if scheme == "http" {
+        let host = headers
+            .get("host")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("tasks.h-net.work");
+        let path = uri.path_and_query().map(|p| p.as_str()).unwrap_or("/");
+        let location = format!("https://{}{}", host, path);
+        return Response::builder()
+            .status(StatusCode::MOVED_PERMANENTLY)
+            .header(header::LOCATION, location)
+            .body(axum::body::Body::empty())
+            .unwrap();
+    }
+
+    let path = uri.path().trim_start_matches('/');
+    let path = if path.is_empty() { "index.html" } else { path };
+
+    if path == "index.html" {
+        return index_response_with_scheme(scheme);
+    }
+
+    if let Some(asset) = Assets::get(path) {
+        let mime = mime_guess::from_path(path).first_or_octet_stream();
+        let mut response = (
+            [
+                (header::CONTENT_TYPE, mime.as_ref()),
+                (header::CACHE_CONTROL, "public, max-age=3600"),
+            ],
+            asset.data,
+        )
+            .into_response();
+        if scheme == "https" {
+            response.headers_mut().insert(
+                header::STRICT_TRANSPORT_SECURITY,
+                header::HeaderValue::from_static("max-age=31536000; includeSubDomains"),
+            );
+        }
+        return response;
+    }
+
+    // Client-side routes (hash routing) and unknown non-asset paths get the app.
+    if !path.contains('.') {
+        return index_response_with_scheme(scheme);
+    }
+
+    (StatusCode::NOT_FOUND, "Not found").into_response()
+}
+
+fn index_response_with_scheme(scheme: &str) -> Response {
     let Some(index) = Assets::get("index.html") else {
         return (StatusCode::NOT_FOUND, "Not found").into_response();
     };
@@ -42,42 +101,21 @@ fn index_response() -> Response {
         }
     }
 
-    (
+    let mut response = (
         [
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
             (header::CACHE_CONTROL, "no-cache"),
         ],
         html,
     )
-        .into_response()
-}
-
-async fn static_handler(uri: Uri) -> Response {
-    let path = uri.path().trim_start_matches('/');
-    let path = if path.is_empty() { "index.html" } else { path };
-
-    if path == "index.html" {
-        return index_response();
+        .into_response();
+    if scheme == "https" {
+        response.headers_mut().insert(
+            header::STRICT_TRANSPORT_SECURITY,
+            header::HeaderValue::from_static("max-age=31536000; includeSubDomains"),
+        );
     }
-
-    if let Some(asset) = Assets::get(path) {
-        let mime = mime_guess::from_path(path).first_or_octet_stream();
-        return (
-            [
-                (header::CONTENT_TYPE, mime.as_ref()),
-                (header::CACHE_CONTROL, "public, max-age=3600"),
-            ],
-            asset.data,
-        )
-            .into_response();
-    }
-
-    // Client-side routes (hash routing) and unknown non-asset paths get the app.
-    if !path.contains('.') {
-        return index_response();
-    }
-
-    (StatusCode::NOT_FOUND, "Not found").into_response()
+    response
 }
 
 async fn health() -> &'static str {
