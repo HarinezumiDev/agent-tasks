@@ -1,4 +1,5 @@
 pub mod admin;
+pub mod agent_sessions;
 pub mod agents;
 pub mod auth;
 pub mod notifications;
@@ -28,6 +29,9 @@ pub fn router() -> Router<AppState> {
                 .delete(projects::delete_project),
         )
         .route("/projects/{id}/members", post(projects::add_member))
+        .route("/projects/{id}/start", post(agent_sessions::start_project))
+        .route("/agent/assign", post(agent_sessions::assign_session))
+        .route("/agent/poll", get(agent_sessions::poll_session))
         .route(
             "/projects/{id}/members/{user_id}",
             axum::routing::delete(projects::remove_member),

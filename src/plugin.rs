@@ -35,7 +35,8 @@ pub fn render_workspace_plugin(base_url: &str, token: &str) -> GeneratedPlugin {
 //   1. Save this file as {install_path}
 //      (project-local) or ~/.config/opencode/plugins/agent-tasks/index.ts
 //   2. Reload OpenCode. The `agent_tasks` MCP server connects automatically.
-//   3. Run /next-task or simply tell the agent to work from the task board.
+//   3. Run /agent-tasks-assign <project> to attach this session to a board,
+//      or /next-task to work from the board manually.
 //
 // Keep this file private: it contains a workspace access token.
 
@@ -43,6 +44,17 @@ import {{ Plugin }} from "@opencode/plugin"
 
 const BASE_URL = {base_lit}
 const TOKEN = {token_lit}
+
+const WORK_PROMPT = [
+  "Work autonomously from the Agent Tasks board. Do not ask the user for a prompt.",
+  "Use the `agent_tasks` MCP tools:",
+  "1. Call `list_projects` to see every project this token can access.",
+  "2. Call `next_task` with a project_id, or without one to pick the next task across all projects.",
+  "3. Read the task, then do the work in this project.",
+  "4. Add a comment with a concise progress update before large changes.",
+  "5. If you need a decision, call `ask_question` and then `block_task` with the reason. Stop and wait; the answer will appear in the board.",
+  "6. When finished, call `complete_task` and add a final summary comment.",
+].join("\n")
 
 export default Plugin.define({{
   id: "agent-tasks",
@@ -57,6 +69,31 @@ export default Plugin.define({{
       }})
     }})
 
+    // Sessions assigned to a board are polled for Start signals.
+    const stored = await ctx.storage.get("assigned_sessions")
+    const watched = new Set(Array.isArray(stored) ? stored : [])
+    const persist = async () => {{
+      await ctx.storage.set("assigned_sessions", Array.from(watched))
+    }}
+
+    const poll = async () => {{
+      for (const sessionID of Array.from(watched)) {{
+        try {{
+          const resp = await fetch(`${{BASE_URL}}/api/agent/poll?session_id=${{encodeURIComponent(sessionID)}}`, {{
+            headers: {{ Authorization: `Bearer ${{TOKEN}}` }},
+          }})
+          if (!resp.ok) continue
+          const data = await resp.json()
+          if (data.pending_start) {{
+            await ctx.session.prompt({{ sessionID, text: WORK_PROMPT }})
+          }}
+        }} catch (error) {{
+          console.error("agent-tasks poll failed", error)
+        }}
+      }}
+    }}
+    const timer = setInterval(() => {{ void poll() }}, 4000)
+
     await ctx.command.transform((editor) => {{
       editor.add({{
         name: "next-task",
@@ -66,18 +103,41 @@ export default Plugin.define({{
             ...prompt,
             sessionID,
             delivery,
-            text: [
-              "Work autonomously from the Agent Tasks board. Do not ask the user for a prompt.",
-              "Use the `agent_tasks` MCP tools:",
-              "1. Call `list_projects` to see every project this token can access.",
-              "2. Call `next_task` with a project_id, or without one to pick the next task across all projects.",
-              "3. Read the task, then do the work in this project.",
-              "4. Add a comment with a concise progress update before large changes.",
-              "5. If you need a decision, call `ask_question` and then `block_task` with the reason. Stop and wait; the answer will appear in the board.",
-              "6. When finished, call `complete_task` and add a final summary comment.",
-              prompt.text ? `\nAdditional context from the user: ${{prompt.text}}` : "",
-            ].filter(Boolean).join("\n"),
+            text: WORK_PROMPT + (prompt.text ? `\n\nAdditional context from the user: ${{prompt.text}}` : ""),
           }})
+        }},
+      }})
+
+      editor.add({{
+        name: "agent-tasks-assign",
+        description: "Assign this OpenCode session to an Agent Tasks project so the web Start button can wake it",
+        execute: async ({{ sessionID, prompt }}) => {{
+          const project = (prompt.text || "").trim()
+          try {{
+            const resp = await fetch(`${{BASE_URL}}/api/agent/assign`, {{
+              method: "POST",
+              headers: {{ Authorization: `Bearer ${{TOKEN}}`, "Content-Type": "application/json" }},
+              body: JSON.stringify({{ session_id: sessionID, project }}),
+            }})
+            const data = await resp.json().catch(() => ({{}}))
+            if (!resp.ok) throw new Error(data.error || data.message || `HTTP ${{resp.status}}`)
+            if (data.assigned) {{
+              watched.add(sessionID)
+              await persist()
+              await ctx.session.synthetic({{
+                sessionID,
+                text: `✅ This session is assigned to project "${{data.project_name}}". The Start button on the board can now wake it. Run /next-task to claim work now.`,
+              }})
+            }} else {{
+              const list = (data.projects || []).map((p) => `- ${{p.name}} (${{p.id}})`).join("\n")
+              await ctx.session.synthetic({{
+                sessionID,
+                text: `⚠️ ${{data.message}}${{list ? "\n\n" + list : ""}}`,
+              }})
+            }}
+          }} catch (e) {{
+            await ctx.session.synthetic({{ sessionID, text: `❌ Failed to assign session: ${{e.message}}` }})
+          }}
         }},
       }})
 
@@ -92,12 +152,10 @@ export default Plugin.define({{
             if (!resp.ok) throw new Error(`HTTP ${{resp.status}}`);
             const data = await resp.json();
             if (data.plugin) {{
-              // Try clipboard (works in GUI/Desktop context)
               try {{
                 await navigator.clipboard.writeText(data.plugin);
                 return "✅ Plugin updated! Copied to clipboard. Paste into your plugin file and reload OpenCode.\n\nPlugin saved to: " + data.plugin_install_path;
               }} catch {{
-                // Fallback: return plugin with clear markers for manual copy
                 return "✅ Plugin fetched! Copy the code below and paste into your plugin file:\n\n```typescript\n" + data.plugin + "\n```\n\nFile: " + data.plugin_install_path;
               }}
             }} else {{
@@ -109,6 +167,8 @@ export default Plugin.define({{
         }},
       }})
     }})
+
+    return () => clearInterval(timer)
   }},
 }})
 "#
@@ -138,6 +198,7 @@ pub fn render_plugin(
     let plugin_id = format!("agent-tasks-{suffix}");
     let server = format!("agent_tasks_{suffix}");
     let command = format!("next-task-{suffix}");
+    let assign_command = format!("agent-tasks-assign-{suffix}");
     let folder = format!("agent-tasks-{suffix}");
     let install_path = format!(".opencode/plugins/{folder}/index.ts");
 
@@ -149,7 +210,7 @@ pub fn render_plugin(
 //   1. Save this file as {install_path}
 //      (project-local) or ~/.config/opencode/plugins/{folder}/index.ts
 //   2. Reload OpenCode. The `{server}` MCP server connects automatically.
-//   3. Run /{command} or simply tell the agent to work from the task board.
+//   3. Run /{assign_command} once to attach this session, or /{command} to work now.
 //
 // Each project gets its own file, plugin id, MCP server and command, so you can
 // install several project plugins on the same device without conflicts.
@@ -160,6 +221,16 @@ import {{ Plugin }} from "@opencode/plugin"
 
 const BASE_URL = {base_lit}
 const TOKEN = {token_lit}
+
+const WORK_PROMPT = [
+  "Work autonomously from the {project_name} Agent Tasks board. Do not ask the user for a prompt.",
+  "Use the `{server}` MCP tools:",
+  "1. Call `next_task` to claim the next available task.",
+  "2. Read the task, then do the work in this project.",
+  "3. Add a comment with a concise progress update before large changes.",
+  "4. If you need a decision, call `ask_question` and then `block_task` with the reason. Stop and wait; the answer will appear in the board.",
+  "5. When finished, call `complete_task` and add a final summary comment.",
+].join("\n")
 
 export default Plugin.define({{
   id: "{plugin_id}",
@@ -174,6 +245,31 @@ export default Plugin.define({{
       }})
     }})
 
+    // Sessions assigned to this board are polled for Start signals.
+    const stored = await ctx.storage.get("assigned_sessions")
+    const watched = new Set(Array.isArray(stored) ? stored : [])
+    const persist = async () => {{
+      await ctx.storage.set("assigned_sessions", Array.from(watched))
+    }}
+
+    const poll = async () => {{
+      for (const sessionID of Array.from(watched)) {{
+        try {{
+          const resp = await fetch(`${{BASE_URL}}/api/agent/poll?session_id=${{encodeURIComponent(sessionID)}}`, {{
+            headers: {{ Authorization: `Bearer ${{TOKEN}}` }},
+          }})
+          if (!resp.ok) continue
+          const data = await resp.json()
+          if (data.pending_start) {{
+            await ctx.session.prompt({{ sessionID, text: WORK_PROMPT }})
+          }}
+        }} catch (error) {{
+          console.error("agent-tasks poll failed", error)
+        }}
+      }}
+    }}
+    const timer = setInterval(() => {{ void poll() }}, 4000)
+
     await ctx.command.transform((editor) => {{
       editor.add({{
         name: "{command}",
@@ -183,17 +279,37 @@ export default Plugin.define({{
             ...prompt,
             sessionID,
             delivery,
-            text: [
-              "Work autonomously from the {project_name} Agent Tasks board. Do not ask the user for a prompt.",
-              "Use the `{server}` MCP tools:",
-              "1. Call `next_task` to claim the next available task.",
-              "2. Read the task, then do the work in this project.",
-              "3. Add a comment with a concise progress update before large changes.",
-              "4. If you need a decision, call `ask_question` and then `block_task` with the reason. Stop and wait; the answer will appear in the board.",
-              "5. When finished, call `complete_task` and add a final summary comment.",
-              prompt.text ? `\nAdditional context from the user: ${{prompt.text}}` : "",
-            ].filter(Boolean).join("\n"),
+            text: WORK_PROMPT + (prompt.text ? `\n\nAdditional context from the user: ${{prompt.text}}` : ""),
           }})
+        }},
+      }})
+
+      editor.add({{
+        name: "{assign_command}",
+        description: "Assign this OpenCode session to {project_name} so the web Start button can wake it",
+        execute: async ({{ sessionID, prompt }}) => {{
+          const project = (prompt.text || "").trim()
+          try {{
+            const resp = await fetch(`${{BASE_URL}}/api/agent/assign`, {{
+              method: "POST",
+              headers: {{ Authorization: `Bearer ${{TOKEN}}`, "Content-Type": "application/json" }},
+              body: JSON.stringify({{ session_id: sessionID, project }}),
+            }})
+            const data = await resp.json().catch(() => ({{}}))
+            if (!resp.ok) throw new Error(data.error || data.message || `HTTP ${{resp.status}}`)
+            if (data.assigned) {{
+              watched.add(sessionID)
+              await persist()
+              await ctx.session.synthetic({{
+                sessionID,
+                text: `✅ This session is assigned to project "${{data.project_name}}". The Start button on the board can now wake it. Run /{command} to claim work now.`,
+              }})
+            }} else {{
+              await ctx.session.synthetic({{ sessionID, text: `⚠️ ${{data.message}}` }})
+            }}
+          }} catch (e) {{
+            await ctx.session.synthetic({{ sessionID, text: `❌ Failed to assign session: ${{e.message}}` }})
+          }}
         }},
       }})
 
@@ -208,12 +324,10 @@ export default Plugin.define({{
             if (!resp.ok) throw new Error(`HTTP ${{resp.status}}`);
             const data = await resp.json();
             if (data.plugin) {{
-              // Try clipboard (works in GUI/Desktop context)
               try {{
                 await navigator.clipboard.writeText(data.plugin);
                 return "✅ Plugin updated! Copied to clipboard. Paste into your plugin file and reload OpenCode.\n\nPlugin saved to: " + data.plugin_install_path;
               }} catch {{
-                // Fallback: return plugin with clear markers for manual copy
                 return "✅ Plugin fetched! Copy the code below and paste into your plugin file:\n\n```typescript\n" + data.plugin + "\n```\n\nFile: " + data.plugin_install_path;
               }}
             }} else {{
@@ -225,6 +339,8 @@ export default Plugin.define({{
         }},
       }})
     }})
+
+    return () => clearInterval(timer)
   }},
 }})
 "#

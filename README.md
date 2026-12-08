@@ -80,25 +80,30 @@ own or belong to. One plugin, one MCP server, all boards.
    ```
 
    or globally at `~/.config/opencode/plugins/agent-tasks/index.ts`. Reload
-   OpenCode. The plugin registers the `agent_tasks` MCP server and a
-   `/next-task` command.
+   OpenCode. The plugin registers the `agent_tasks` MCP server, a
+   `/next-task` command and an `/agent-tasks-assign` command.
 4. Run `/next-task`. The agent calls `list_projects`, then works with a
    `project_id`; `next_task` without a project id picks work across all
    accessible projects. Tokens follow your project membership automatically.
+5. Optional: run `/agent-tasks-assign <project>` to attach the current OpenCode
+   session to a board. The web **Start** button then wakes that session, and
+   the agent claims work itself with `next_task`.
 
 ### Optional: project-scoped tokens
 
 For restricted bots that must only see one board, open the project →
 **Agents** and create an agent there. These tokens are scoped to that project
 and can also be used on the same device. Their generated plugins use unique
-names (`agent_tasks_<suffix>` and `/next-task-<suffix>`) so they do not collide
-with a workspace plugin.
+names (`agent_tasks_<suffix>`, `/next-task-<suffix>` and
+`/agent-tasks-assign-<suffix>`) so they do not collide with a workspace plugin.
 
 ### Agent visibility on the board
 
-- **Task cards** show the assigned agent with a green "working" indicator.
-- **Project board sidebar** lists all active agents and their assigned tasks.
-- **Agents modal** shows each agent's assigned task count, activity status, and a **Start agent** button for inactive agents with assigned tasks — click it to get the OpenCode command to run.
+- **Task cards** show a green "working" indicator only while the agent is online.
+- **Project board sidebar** lists all agents, their session status and assigned tasks.
+- **Start / Start all** sends a wake signal to OpenCode sessions that ran
+  `/agent-tasks-assign`. The agent then claims its own next task with
+  `next_task`; the web UI never assigns tasks.
 
 The MCP server exposes these tools:
 

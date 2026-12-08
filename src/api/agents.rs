@@ -9,8 +9,7 @@ use crate::auth::{
 };
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    Agent, AgentPermissions, AgentRow, CreateAgentRequest, Task, UpdateAgentRequest,
-    WorkspaceAgentRow,
+    Agent, AgentPermissions, AgentRow, CreateAgentRequest, UpdateAgentRequest, WorkspaceAgentRow,
 };
 use crate::state::AppState;
 use crate::util::{now_iso, short_id};
@@ -34,7 +33,9 @@ pub fn public_base_url(headers: &HeaderMap) -> String {
 }
 
 pub const AGENT_SELECT: &str = r#"SELECT a.id, a.project_id, p.name AS project_name, a.name,
-       a.token_prefix, a.permissions, a.created_by, a.created_at, a.last_used_at, a.revoked
+       a.token_prefix, a.permissions, a.created_by, a.created_at, a.last_used_at, a.revoked,
+       (SELECT MAX(s.updated_at) FROM agent_sessions s
+          WHERE s.agent_kind = 'project' AND s.agent_id = a.id) AS session_at
 FROM agents a JOIN projects p ON p.id = a.project_id"#;
 
 pub async fn agents_for_project(
@@ -205,146 +206,45 @@ pub async fn start_agent_task(
     let project_id = agent_project(&state.pool, &id).await?;
     require_project_manage(&state.pool, &project_id, &user).await?;
 
-    let agent_row = sqlx::query_as::<_, AgentRow>(
-        "SELECT a.id, a.project_id, p.name AS project_name, a.name, a.token_prefix, a.permissions, a.created_by, a.created_at, a.last_used_at, a.revoked FROM agents a JOIN projects p ON p.id = a.project_id WHERE a.id = ?"
+    let agent_row = sqlx::query_as::<_, AgentRow>(&format!("{AGENT_SELECT} WHERE a.id = ?"))
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::not_found("Agent not found"))?;
+
+    if agent_row.revoked {
+        return Err(AppError::bad_request("This agent token is revoked"));
+    }
+
+    let now = now_iso();
+    let signaled = sqlx::query(
+        "UPDATE agent_sessions SET pending_start = 1, updated_at = ?
+         WHERE project_id = ? AND agent_kind = 'project' AND agent_id = ?",
     )
-    .bind(&id)
-    .fetch_optional(&state.pool)
-    .await?
-    .ok_or_else(|| AppError::not_found("Agent not found"))?;
-
-    let owner_id = agent_row
-        .created_by
-        .ok_or_else(|| AppError::bad_request("Agent has no owner"))?;
-
-    let workspace_token = sqlx::query_scalar::<_, String>(
-        "SELECT token_hash FROM workspace_agents WHERE user_id = ? AND revoked = 0 ORDER BY created_at LIMIT 1"
-    )
-    .bind(&owner_id)
-    .fetch_optional(&state.pool)
-    .await?;
-
-    let controller_token = if let Some(hash) = workspace_token {
-        hash
-    } else {
-        let token = random_token();
-        let ctrl_id = short_id("ctl");
-        sqlx::query(
-            "INSERT INTO workspace_agents(id, user_id, name, token_hash, token_prefix, permissions, created_at, revoked)
-             VALUES(?, ?, 'Agent Controller', ?, ?, ?, ?, 0)"
-        )
-        .bind(&ctrl_id)
-        .bind(&owner_id)
-        .bind(token_hash(&token))
-        .bind(token_prefix(&token))
-        .bind(serde_json::to_string(&AgentPermissions::default()).unwrap())
-        .bind(now_iso())
-        .execute(&state.pool)
-        .await?;
-        token_hash(&token)
-    };
-
-    let pool = &state.pool;
-    let perms = AgentPermissions::default();
-
-    let lists = sqlx::query_as::<_, crate::models::List>(
-        "SELECT id, project_id, name, position, kind, created_at FROM lists WHERE project_id = ? ORDER BY position, created_at",
-    )
+    .bind(&now)
     .bind(&project_id)
-    .fetch_all(pool)
-    .await?;
+    .bind(&id)
+    .execute(&state.pool)
+    .await?
+    .rows_affected();
 
-    let normal: std::collections::HashSet<String> = lists
-        .iter()
-        .filter(|l| l.kind == "normal")
-        .map(|l| l.id.clone())
-        .collect();
-
-    let mut task_rows =
-        sqlx::query_as::<_, crate::models::TaskRow>(
-            "SELECT id, project_id, list_id, title, description, position, assignee_id, assignee_agent_id, created_by, blocked_reason, blocked_by, previous_list_id, due_date, created_at, updated_at, NULL as assignee_name, NULL as assignee_agent_name, NULL as creator_name, 0 as comment_count, 0 as open_question_count FROM tasks WHERE project_id = ?"
-        )
-            .bind(&project_id)
-            .fetch_all(pool)
-            .await?;
-
-    let mut tasks: Vec<crate::models::Task> =
-        task_rows.drain(..).map(crate::models::Task::from).collect();
-
-    tasks.retain(|t| {
-        normal.contains(&t.list_id)
-            && (t.assignee_agent_id.is_none()
-                || t.assignee_agent_id.as_deref() == Some(agent_row.id.as_str()))
-    });
-
-    tasks.sort_by(|a, b| {
-        let a_pos = lists.iter().position(|l| l.id == a.list_id).unwrap_or(0);
-        let b_pos = lists.iter().position(|l| l.id == b.list_id).unwrap_or(0);
-        a_pos.cmp(&b_pos).then(a.position.total_cmp(&b.position))
-    });
-
-    let Some(task) = tasks.into_iter().next() else {
-        return Ok(Json(
-            json!({ "started": false, "message": "No available tasks in normal lists." }),
-        ));
-    };
-
-    sqlx::query("UPDATE tasks SET assignee_agent_id = ?, updated_at = ? WHERE id = ?")
-        .bind(&agent_row.id)
-        .bind(now_iso())
-        .bind(&task.id)
-        .execute(pool)
-        .await?;
-
-    let target = lists
-        .iter()
-        .find(|l| l.kind == "normal" && l.name.eq_ignore_ascii_case("in progress"))
-        .or_else(|| {
-            lists
-                .iter()
-                .find(|l| l.kind == "normal" && l.id != task.list_id)
-        })
-        .or_else(|| lists.iter().find(|l| l.kind == "normal"))
-        .map(|l| l.id.clone())
-        .ok_or_else(|| AppError::bad_request("Project has no normal list"))?;
-
-    let moved = crate::api::tasks::move_task_internal(
-        pool,
-        &task.id,
-        &target,
-        "agent",
-        Some(&agent_row.id),
-        &agent_row.name,
-        None,
-    )
-    .await?;
-
-    crate::notify::add_activity(
-        pool,
-        &project_id,
-        Some(&task.id),
-        "agent",
-        Some(&agent_row.id),
-        &agent_row.name,
-        "task_claimed",
-        &task.title,
-    )
-    .await;
-
-    let list_name: Option<String> = sqlx::query_scalar("SELECT name FROM lists WHERE id = ?")
-        .bind(&moved.list_id)
-        .fetch_optional(pool)
-        .await?;
+    if signaled == 0 {
+        let assign_command = Agent::from(agent_row.clone()).assign_command;
+        return Ok(Json(json!({
+            "started": false,
+            "signaled": 0,
+            "message": format!(
+                "No OpenCode session is assigned to this agent. Run /{} in the OpenCode project you want to control.",
+                assign_command
+            ),
+        })));
+    }
 
     Ok(Json(json!({
         "started": true,
-        "task": {
-            "id": moved.id,
-            "title": moved.title,
-            "list_name": list_name,
-            "project_id": project_id,
-        },
+        "signaled": signaled,
         "agent": agent_row.name,
+        "project_id": project_id,
     })))
 }
 
@@ -357,13 +257,11 @@ pub async fn get_agent_plugin(
     let project_id = agent_project(&state.pool, &id).await?;
     require_project_manage(&state.pool, &project_id, &user).await?;
 
-    let agent = sqlx::query_as::<_, AgentRow>(
-        "SELECT a.id, a.project_id, p.name AS project_name, a.name, a.token_prefix, a.permissions, a.created_by, a.created_at, a.last_used_at, a.revoked FROM agents a JOIN projects p ON p.id = a.project_id WHERE a.id = ?"
-    )
-    .bind(&id)
-    .fetch_optional(&state.pool)
-    .await?
-    .ok_or_else(|| AppError::not_found("Agent not found"))?;
+    let agent = sqlx::query_as::<_, AgentRow>(&format!("{AGENT_SELECT} WHERE a.id = ?"))
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::not_found("Agent not found"))?;
 
     let token_prefix = agent.token_prefix;
     let plugin = crate::plugin::render_plugin(
@@ -398,12 +296,11 @@ pub async fn get_plugin_by_token(
 
     let hash = token_hash(token);
 
-    if let Some(agent) = sqlx::query_as::<_, AgentRow>(
-        "SELECT a.id, a.project_id, p.name AS project_name, a.name, a.token_prefix, a.permissions, a.created_by, a.created_at, a.last_used_at, a.revoked FROM agents a JOIN projects p ON p.id = a.project_id WHERE a.token_hash = ?"
-    )
-    .bind(&hash)
-    .fetch_optional(&state.pool)
-    .await?
+    if let Some(agent) =
+        sqlx::query_as::<_, AgentRow>(&format!("{AGENT_SELECT} WHERE a.token_hash = ?"))
+            .bind(&hash)
+            .fetch_optional(&state.pool)
+            .await?
     {
         let plugin = crate::plugin::render_plugin(
             &public_base_url(&headers),

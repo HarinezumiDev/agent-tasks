@@ -95,6 +95,17 @@ CREATE TABLE IF NOT EXISTS workspace_agents (
     revoked INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS agent_sessions (
+    session_id TEXT PRIMARY KEY,
+    agent_kind TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    token_hash TEXT NOT NULL,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    pending_start INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS comments (
     id TEXT PRIMARY KEY,
     task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -158,6 +169,8 @@ CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, is_r
 CREATE INDEX IF NOT EXISTS idx_activities_project ON activities(project_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_agents_project ON agents(project_id);
 CREATE INDEX IF NOT EXISTS idx_workspace_agents_user ON workspace_agents(user_id);
+CREATE INDEX IF NOT EXISTS idx_agent_sessions_project ON agent_sessions(project_id);
+CREATE INDEX IF NOT EXISTS idx_agent_sessions_token ON agent_sessions(token_hash);
 "#;
 
 pub async fn connect(database_url: &str) -> anyhow::Result<SqlitePool> {

@@ -237,12 +237,35 @@ function startPolling() {
   stopPolling();
   state.pollInitialized = false;
   state.pollTimer = setInterval(pollNotifications, 30000);
+  state.agentTimer = setInterval(refreshAgentStatus, 12000);
   pollNotifications();
 }
 
 function stopPolling() {
   if (state.pollTimer) clearInterval(state.pollTimer);
+  if (state.agentTimer) clearInterval(state.agentTimer);
   state.pollTimer = null;
+  state.agentTimer = null;
+}
+
+async function refreshAgentStatus() {
+  if (!state.user || !state.projectData || state.overlay) return;
+  if (!location.hash.startsWith('#/projects/')) return;
+  const id = state.projectData.project.id;
+  try {
+    const data = await api(`/projects/${id}/agents`);
+    if (!state.projectData || state.projectData.project.id !== id) return;
+    state.projectData.agents = data.agents || [];
+    const project = state.projectData;
+    const canManage = project.role === 'owner' || project.role === 'admin';
+    const html = agentStatusPanelHtml(project.agents, project.tasks, canManage);
+    const current = document.getElementById('agent-status-panel');
+    if (current && html) {
+      const holder = document.createElement('div');
+      holder.innerHTML = html;
+      current.replaceWith(holder.firstElementChild);
+    }
+  } catch { /* ignore */ }
 }
 
 async function pollNotifications() {
@@ -476,7 +499,51 @@ function taskCard(task, project) {
         ${blocked ? `<span class="card-badge warn">${icon('alert')}</span>` : ''}
       </div>
     </div>
-    ${task.assignee_agent_name && isActiveList ? `<div class="agent-active"><span class="agent-dot"></span><span class="tiny">${esc(task.assignee_agent_name)} working</span></div>` : ''}
+    ${task.assignee_agent_name && isActiveList ? (() => {
+        const agent = project.agents.find(a => a.name === task.assignee_agent_name);
+        const agentStatus = agent?.status || 'offline';
+        return agentStatus === 'online' ? `<div class="agent-active"><span class="agent-dot status-online"></span><span class="tiny">${esc(task.assignee_agent_name)} working</span></div>` : '';
+      })() : ''}
+  </div>`;
+}
+
+function agentStatusPanelHtml(agents, tasks, canManage) {
+  if (!agents.length) return '';
+  const agentTaskCounts = new Map();
+  for (const task of tasks) {
+    if (task.assignee_agent_name) {
+      const count = agentTaskCounts.get(task.assignee_agent_name) || 0;
+      agentTaskCounts.set(task.assignee_agent_name, count + 1);
+    }
+  }
+  return `<div class="agent-status-panel" id="agent-status-panel">
+    <div class="agent-status-header">
+      <span>${icon('bot')} Agents</span>
+      <span class="status-legend">
+        <span class="legend-item"><span class="status-dot status-online"></span>Online</span>
+        <span class="legend-item"><span class="status-dot status-idle"></span>Idle</span>
+        <span class="legend-item"><span class="status-dot status-offline"></span>Offline</span>
+      </span>
+      ${canManage ? `<button class="btn btn-sm" type="button" data-action="start-project">${icon('play')} Start all</button>` : ''}
+    </div>
+    ${agents.map((agent) => {
+      const assignedCount = agentTaskCounts.get(agent.name) || 0;
+      const status = agent.status || 'offline';
+      const statusLabel = status === 'online' ? 'Online' : status === 'idle' ? 'Idle' : status === 'revoked' ? 'Revoked' : 'Offline';
+      const statusClass = status === 'online' ? 'status-online' : status === 'idle' ? 'status-idle' : status === 'revoked' ? 'status-revoked' : 'status-offline';
+      const hasSession = !!agent.session_status;
+      const canStart = canManage && hasSession && status !== 'revoked';
+      const assignCmd = agent.assign_command || agent.plugin_command;
+      return `<div class="agent-status-row">
+        <span class="status-dot ${statusClass}" title="${statusLabel}"></span>
+        <span class="status-label">${statusLabel}</span>
+        <span class="agent-name">${esc(agent.name)}</span>
+        ${assignedCount > 0 ? `<span class="agent-task-count">${assignedCount} task${assignedCount > 1 ? 's' : ''}</span>` : ''}
+        ${canStart
+          ? `<button class="btn btn-sm btn-primary agent-start-btn" type="button" data-action="start-agent-task" data-agent="${esc(agent.name)}">${icon('play')} Start</button>`
+          : (canManage && status !== 'revoked' ? `<span class="agent-hint">Run <code>/${esc(assignCmd)}</code> in OpenCode</span>` : '')}
+      </div>`;
+    }).join('')}
   </div>`;
 }
 
@@ -513,40 +580,7 @@ function renderProjectView() {
   }).join('');
 
   // Build agent status panel - show all project agents with real-time status
-  const agentStatusPanel = project.agents.length ? (() => {
-    const agentTaskCounts = new Map();
-    for (const task of project.tasks) {
-      if (task.assignee_agent_name) {
-        const count = agentTaskCounts.get(task.assignee_agent_name) || 0;
-        agentTaskCounts.set(task.assignee_agent_name, count + 1);
-      }
-    }
-    return `<div class="agent-status-panel">
-      <div class="agent-status-header">
-        <span>${icon('bot')} Agents</span>
-        <span class="status-legend">
-          <span class="legend-item"><span class="status-dot status-online"></span>Online</span>
-          <span class="legend-item"><span class="status-dot status-idle"></span>Idle</span>
-          <span class="legend-item"><span class="status-dot status-offline"></span>Offline</span>
-        </span>
-      </div>
-      ${project.agents.map((agent) => {
-        const assignedCount = agentTaskCounts.get(agent.name) || 0;
-        const status = agent.status || 'offline';
-        const isInactive = status === 'offline' || status === 'idle';
-        const statusLabel = status === 'online' ? 'Online' : status === 'idle' ? 'Idle' : status === 'revoked' ? 'Revoked' : 'Offline';
-        const statusClass = status === 'online' ? 'status-online' : status === 'idle' ? 'status-idle' : status === 'revoked' ? 'status-revoked' : 'status-offline';
-        const showStartBtn = canManage && assignedCount > 0 && isInactive && status !== 'revoked';
-        return `<div class="agent-status-row">
-          <span class="status-dot ${statusClass}" title="${statusLabel}"></span>
-          <span class="status-label">${statusLabel}</span>
-          <span class="agent-name">${esc(agent.name)}</span>
-          ${assignedCount > 0 ? `<span class="agent-task-count">${assignedCount} task${assignedCount > 1 ? 's' : ''}</span>` : ''}
-          ${showStartBtn ? `<button class="btn btn-sm btn-primary agent-start-btn" type="button" data-action="start-agent-task" data-agent="${esc(agent.name)}">${icon('play')} Start</button>` : ''}
-        </div>`;
-      }).join('')}
-    </div>`;
-  })() : '';
+  const agentStatusPanel = agentStatusPanelHtml(project.agents, project.tasks, canManage);
 
   const content = `<div class="content">
     <div class="page-head">
@@ -720,9 +754,9 @@ function openAgentsModal() {
   const rows = project.agents.map((agent) => {
     const assignedCount = agentTaskCounts.get(agent.name) || 0;
     const status = agent.status || 'offline';
-    const isInactive = status === 'offline' || status === 'idle';
-    const statusLabel = status === 'online' ? 'Online' : status === 'idle' ? 'Idle' : status === 'revoked' ? 'Revoked' : 'Offline';
-    const statusClass = status === 'online' ? 'status-online' : status === 'idle' ? 'status-idle' : status === 'revoked' ? 'status-revoked' : 'status-offline';
+    const hasSession = !!agent.session_status;
+    const canStart = hasSession && status !== 'revoked';
+    const assignCmd = agent.assign_command || agent.plugin_command;
     return `<div class="agent-modal-row">
       <span class="status-dot ${statusClass}" title="${statusLabel}"></span>
       <span class="agent-name">${esc(agent.name)}</span>
@@ -731,7 +765,7 @@ function openAgentsModal() {
       ${canManage ? `<div class="agent-actions">
         <button class="btn btn-sm" type="button" data-action="edit-agent" data-id="${esc(agent.id)}">${icon('settings')}</button>
         ${agent.revoked ? '' : `<button class="btn btn-sm" type="button" data-action="rotate-agent-confirm" data-id="${esc(agent.id)}">${icon('key')}</button>
-        ${assignedCount > 0 && isInactive ? `<button class="btn btn-sm btn-primary" type="button" data-action="start-agent-task" data-agent="${esc(agent.name)}">${icon('play')} Start</button>` : ''}
+        ${canStart ? `<button class="btn btn-sm btn-primary" type="button" data-action="start-agent-task" data-agent="${esc(agent.name)}">${icon('play')} Start</button>` : `<span class="agent-hint">Run <code>/${esc(assignCmd)}</code></span>`}
         <button class="btn btn-sm btn-danger" type="button" data-action="revoke-agent" data-id="${esc(agent.id)}">${icon('trash')}</button>`}
       </div>` : ''}
     </div>`;
@@ -1419,22 +1453,44 @@ async function handleAction(action, dataset) {
     case 'start-agent-task': {
       const agentName = dataset.agent;
       const agent = state.projectData?.agents.find((item) => item.name === agentName);
-      if (!agent) return;
+      const projectId = state.projectData?.project.id;
+      if (!agent || !projectId) return;
       const btn = document.querySelector(`[data-action="start-agent-task"][data-agent="${esc(agentName)}"]`);
       if (btn) { btn.disabled = true; btn.textContent = 'Starting...'; }
       try {
-        const result = await api(`/agents/${agent.id}/start-task`, { method: 'POST' });
+        const result = await api(`/projects/${projectId}/start`, { method: 'POST', body: { agent_id: agent.id } });
         if (result.started) {
-          toast(`${icon('check')} Started ${esc(agentName)} on "${esc(result.task.title)}"`, 'success');
-          await loadProject(state.projectData.project.id);
-          renderProjectView();
+          toast(`Start signal sent to ${esc(agentName)}`, 'success');
         } else {
-          toast(result.message, 'info');
+          toast(result.message, 'info', 9000);
         }
+        await loadProject(projectId);
+        renderProjectView();
       } catch (error) {
         toast(error.message, 'error');
       } finally {
         if (btn) { btn.disabled = false; btn.innerHTML = `${icon('play')} Start`; }
+      }
+      break;
+    }
+    case 'start-project': {
+      const projectId = state.projectData?.project.id;
+      if (!projectId) return;
+      const btn = document.querySelector('[data-action="start-project"]');
+      if (btn) { btn.disabled = true; btn.textContent = 'Starting...'; }
+      try {
+        const result = await api(`/projects/${projectId}/start`, { method: 'POST' });
+        if (result.started) {
+          toast(`Start signal sent to ${result.signaled} session${result.signaled === 1 ? '' : 's'}`, 'success');
+        } else {
+          toast(result.message, 'info', 9000);
+        }
+        await loadProject(projectId);
+        renderProjectView();
+      } catch (error) {
+        toast(error.message, 'error');
+      } finally {
+        if (btn) { btn.disabled = false; btn.innerHTML = `${icon('play')} Start all`; }
       }
       break;
     }
