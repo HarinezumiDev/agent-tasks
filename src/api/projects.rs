@@ -161,6 +161,13 @@ pub async fn get_project(
     let tasks = crate::api::tasks::tasks_for_project(&state.pool, &id).await?;
     let agents = crate::api::agents::agents_for_project(&state.pool, &id).await?;
 
+    let open_questions: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM questions WHERE project_id = ? AND status = 'open'",
+    )
+    .bind(&id)
+    .fetch_one(&state.pool)
+    .await?;
+
     let activities = sqlx::query_as::<_, crate::models::Activity>(
         "SELECT id, project_id, task_id, actor_type, actor_id, actor_name, action, detail, created_at
          FROM activities WHERE project_id = ? ORDER BY created_at DESC LIMIT 40",
@@ -177,6 +184,7 @@ pub async fn get_project(
         "tasks": tasks,
         "agents": agents,
         "activities": activities,
+        "open_questions": open_questions,
     })))
 }
 
