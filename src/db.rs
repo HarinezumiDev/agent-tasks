@@ -163,6 +163,17 @@ CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_list ON tasks(list_id);
 CREATE INDEX IF NOT EXISTS idx_lists_project ON lists(project_id);
 CREATE INDEX IF NOT EXISTS idx_comments_task ON comments(task_id);
+
+CREATE TABLE IF NOT EXISTS comment_screenshots (
+    id TEXT PRIMARY KEY,
+    comment_id TEXT NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
+    filename TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_comment_screenshots_comment ON comment_screenshots(comment_id);
 CREATE INDEX IF NOT EXISTS idx_questions_task ON questions(task_id);
 CREATE INDEX IF NOT EXISTS idx_questions_project ON questions(project_id);
 CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, is_read);

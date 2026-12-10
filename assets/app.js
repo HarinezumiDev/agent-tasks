@@ -973,11 +973,17 @@ function renderTaskModal() {
   const agentOptions = project.agents.filter((agent) => !agent.revoked).map((agent) => `<option value="${esc(agent.id)}" ${agent.id === task.assignee_agent_id ? 'selected' : ''}>${esc(agent.name)}</option>`).join('');
   const blockedBy = (task.blocked_by || []).map((value) => taskTitleById(project.tasks, value));
 
-  const comments = data.comments.map((comment) => `<div class="comment">
-    ${avatar(comment.author_name, comment.author_type === 'agent' ? 'agent' : '')}
-    <div class="grow"><div class="head"><span class="author">${esc(comment.author_name)}</span>${comment.author_type === 'agent' ? '<span class="badge blue">agent</span>' : ''}<span class="time">${fmtAgo(comment.created_at)}</span></div>
-    <div class="text">${nl2br(comment.body)}</div></div>
-  </div>`).join('');
+  const comments = data.comments.map((comment) => {
+    const screenshots = comment.screenshots || [];
+    const shotsHtml = screenshots.length
+      ? `<div class="comment-shots">${screenshots.map((ss) => `<a href="/api/screenshots/${comment.id}/${ss.filename}" target="_blank" class="comment-shot"><img src="/api/screenshots/${comment.id}/${ss.filename}" alt="${esc(ss.filename)}" loading="lazy" /></a>`).join('')}</div>`
+      : '';
+    return `<div class="comment">
+      ${avatar(comment.author_name, comment.author_type === 'agent' ? 'agent' : '')}
+      <div class="grow"><div class="head"><span class="author">${esc(comment.author_name)}</span>${comment.author_type === 'agent' ? '<span class="badge blue">agent</span>' : ''}<span class="time">${fmtAgo(comment.created_at)}</span></div>
+      <div class="text">${nl2br(comment.body)}</div>${shotsHtml}</div>
+    </div>`;
+  }).join('');
 
   const questions = data.questions.map((question) => `<div class="question-item">
     <div class="q-head">${avatar(question.author_name, question.author_type === 'agent' ? 'agent' : '')}<span class="small strong">${esc(question.author_name)}</span>${question.status === 'open' ? '<span class="badge orange">open</span>' : '<span class="badge green">answered</span>'}<span class="tiny faint" style="margin-left:auto">${fmtAgo(question.created_at)}</span></div>

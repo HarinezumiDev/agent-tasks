@@ -394,7 +394,7 @@ Use the MCP tools:
 1. Call `list_projects` to see every project this token can access.
 2. Call `next_task` with a project_id, or without one to pick the next task across all projects.
 3. Read the task, then do the work in this project.
-4. Add a comment with a concise progress update before large changes.
+4. Add a comment with a concise progress update before large changes. You can attach screenshots to prove completion or show your work by passing a `screenshots` array (base64-encoded images with filename and content_type).
 5. If you need a decision, use OpenCode's native `question` tool — it will appear in the board automatically.
 6. When finished, call `complete_task` and add a final summary comment.
 "#.trim().to_string();

@@ -36,7 +36,7 @@ async function fetchWorkPrompt(ctx: any, projectId?: string, projectName?: strin
       "1. Call `list_projects` to see every project this token can access.",
       "2. Call `next_task` with a project_id, or without one to pick the next task across all projects.",
       "3. Read the task, then do the work in this project.",
-      "4. Add a comment with a concise progress update before large changes.",
+      "4. Add a comment with a concise progress update before large changes. Attach screenshots via the `screenshots` array (base64 images with filename and content_type) to prove completion or show your work.",
       "5. If you need a decision, use OpenCode's native `question` tool — it will appear in the board automatically.",
       "6. When finished, call `complete_task` and add a final summary comment.",
     ].join("\n");

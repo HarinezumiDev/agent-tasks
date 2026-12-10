@@ -36,7 +36,7 @@ async function fetchWorkPrompt(ctx: any, projectId?: string, projectName?: strin
       "Use the `{server}` MCP tools:",
       "1. Call `next_task` to claim the next available task.",
       "2. Read the task, then do the work in this project.",
-      "3. Add a comment with a concise progress update before large changes.",
+      "3. Add a comment with a concise progress update before large changes. Attach screenshots via the `screenshots` array (base64 images with filename and content_type) to prove completion or show your work.",
       "4. If you need a decision, use OpenCode's native `question` tool — it will appear in the board automatically.",
       "5. When finished, call `complete_task` and add a final summary comment.",
     ].join("\n");

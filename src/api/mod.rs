@@ -59,6 +59,14 @@ pub fn router() -> Router<AppState> {
         )
         .route("/tasks/{id}/move", post(tasks::move_task))
         .route("/tasks/{id}/comments", post(tasks::add_comment))
+        .route(
+            "/comments/{id}/screenshots",
+            post(tasks::upload_comment_screenshots),
+        )
+        .route(
+            "/screenshots/{comment_id}/{filename}",
+            get(tasks::serve_comment_screenshot),
+        )
         .route("/tasks/{id}/questions", post(tasks::ask_question))
         .route("/questions/opencode", post(tasks::ask_question_opencode))
         .route("/questions", get(tasks::list_questions))

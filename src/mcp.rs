@@ -2,6 +2,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use base64::Engine;
 use serde_json::{json, Value};
 
 use crate::api::tasks::{move_task_internal, task_row, tasks_for_project};
@@ -342,11 +343,23 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool(
             "add_comment",
-            "Add a comment/progress note to a task.",
+            "Add a comment/progress note to a task. Optionally attach screenshots as base64-encoded images.",
             obj(
                 json!({
                     "task_id": { "type": "string" },
-                    "body": { "type": "string" }
+                    "body": { "type": "string" },
+                    "screenshots": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "filename": { "type": "string" },
+                                "content_type": { "type": "string", "enum": ["image/png", "image/jpeg", "image/webp", "image/gif"] },
+                                "data": { "type": "string", "description": "Base64-encoded image data" }
+                            },
+                            "required": ["filename", "content_type", "data"]
+                        }
+                    }
                 }),
                 json!(["task_id", "body"]),
             ),
@@ -1142,8 +1155,15 @@ async fn dispatch(
                 .map(str::trim)
                 .filter(|v| !v.is_empty())
                 .ok_or_else(|| AppError::bad_request("body is required"))?;
+            let screenshots: Vec<serde_json::Value> = args
+                .get("screenshots")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+
             let task = ensure_task(pool, agent, task_id).await?;
             let id = short_id("cmt");
+            let now = now_iso();
             sqlx::query(
                 "INSERT INTO comments(id, task_id, author_type, author_id, author_name, body, created_at) VALUES(?, ?, 'agent', ?, ?, ?, ?)",
             )
@@ -1152,9 +1172,69 @@ async fn dispatch(
             .bind(&agent.id)
             .bind(&agent.name)
             .bind(body)
-            .bind(now_iso())
+            .bind(&now)
             .execute(pool)
             .await?;
+
+            let storage_dir = std::path::Path::new("storage/screenshots");
+            std::fs::create_dir_all(storage_dir)?;
+
+            let mut uploaded = 0;
+            for (idx, ss) in screenshots.iter().enumerate() {
+                let default_filename = format!("screenshot_{}.png", idx);
+                let filename = ss
+                    .get("filename")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(&default_filename);
+                let content_type = ss
+                    .get("content_type")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("image/png");
+                let data_b64 = ss
+                    .get("data")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| AppError::bad_request("Screenshot data (base64) is required"))?;
+
+                let data = base64::engine::general_purpose::STANDARD
+                    .decode(data_b64)
+                    .map_err(|_| AppError::bad_request("Invalid base64 in screenshot"))?;
+
+                let size = data.len() as i64;
+                if size > 10_000_000 {
+                    return Err(AppError::bad_request("Screenshot too large (max 10MB)"));
+                }
+                let allowed = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+                if !allowed.contains(&content_type) {
+                    return Err(AppError::bad_request("Invalid image type"));
+                }
+
+                let ss_id = short_id("scr");
+                let ext = match content_type {
+                    "image/png" => "png",
+                    "image/jpeg" => "jpg",
+                    "image/webp" => "webp",
+                    "image/gif" => "gif",
+                    _ => "png",
+                };
+                let stored_name = format!("{}.{}", ss_id, ext);
+                let path = storage_dir.join(&stored_name);
+                std::fs::write(&path, &data)?;
+
+                sqlx::query(
+                    "INSERT INTO comment_screenshots(id, comment_id, filename, content_type, size_bytes, created_at) VALUES(?, ?, ?, ?, ?, ?)",
+                )
+                .bind(&ss_id)
+                .bind(&id)
+                .bind(filename)
+                .bind(content_type)
+                .bind(size)
+                .bind(&now)
+                .execute(pool)
+                .await?;
+
+                uploaded += 1;
+            }
+
             add_activity(
                 pool,
                 &agent.project_id,
@@ -1176,7 +1256,7 @@ async fn dispatch(
                 &format!("#/tasks/{}", task.id),
             )
             .await;
-            Ok(json!({ "ok": true, "comment_id": id }))
+            Ok(json!({ "ok": true, "comment_id": id, "screenshots_attached": uploaded }))
         }
         "ask_question" => {
             need(

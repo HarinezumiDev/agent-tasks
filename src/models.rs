@@ -131,6 +131,19 @@ pub struct Comment {
     pub author_name: String,
     pub body: String,
     pub created_at: String,
+    #[serde(default)]
+    #[sqlx(skip)]
+    pub screenshots: Vec<CommentScreenshot>,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct CommentScreenshot {
+    pub id: String,
+    pub comment_id: String,
+    pub filename: String,
+    pub content_type: String,
+    pub size_bytes: i64,
+    pub created_at: String,
 }
 
 #[derive(Debug, Clone, FromRow, Serialize)]

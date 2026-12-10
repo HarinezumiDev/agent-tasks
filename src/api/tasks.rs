@@ -3,12 +3,13 @@ use axum::http::HeaderMap;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
+use sqlx::Row;
 use std::collections::HashMap;
 
 use crate::auth::{require_project_access, token_hash, AuthUser};
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    AnswerQuestionRequest, Comment, CreateCommentRequest, CreateQuestionRequest, CreateTaskRequest,
+    AnswerQuestionRequest, Comment, CommentScreenshot, CreateCommentRequest, CreateQuestionRequest, CreateTaskRequest,
     MoveTaskRequest, Question, QuestionWithTask, Task, TaskRow, UpdateTaskRequest,
 };
 use crate::notify::{add_activity, notify_project, notify_user};
@@ -225,12 +226,38 @@ pub async fn get_task(
 ) -> AppResult<Json<serde_json::Value>> {
     let task = task_row(&state.pool, &id).await?;
     require_project_access(&state.pool, &task.project_id, &user).await?;
-    let comments = sqlx::query_as::<_, Comment>(
+    let mut comments = sqlx::query_as::<_, Comment>(
         "SELECT id, task_id, author_type, author_id, author_name, body, created_at FROM comments WHERE task_id = ? ORDER BY created_at",
     )
     .bind(&id)
     .fetch_all(&state.pool)
     .await?;
+
+    let screenshot_rows = sqlx::query_as::<_, CommentScreenshot>(
+        "SELECT cs.id, cs.comment_id, cs.filename, cs.content_type, cs.size_bytes, cs.created_at
+         FROM comment_screenshots cs
+         JOIN comments c ON c.id = cs.comment_id
+         WHERE c.task_id = ?
+         ORDER BY cs.created_at",
+    )
+    .bind(&id)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let mut screenshots_by_comment: std::collections::HashMap<String, Vec<CommentScreenshot>> =
+        std::collections::HashMap::new();
+    for ss in screenshot_rows {
+        screenshots_by_comment
+            .entry(ss.comment_id.clone())
+            .or_default()
+            .push(ss);
+    }
+    for comment in &mut comments {
+        if let Some(ss) = screenshots_by_comment.remove(&comment.id) {
+            comment.screenshots = ss;
+        }
+    }
+
     let questions = sqlx::query_as::<_, Question>(
         "SELECT id, project_id, task_id, author_type, author_id, author_name, body, status, answer, answered_by, answered_at, created_at FROM questions WHERE task_id = ? ORDER BY created_at",
     )
@@ -856,4 +883,119 @@ pub async fn answer_question(
     .await?;
 
     Ok(Json(json!({ "question": updated })))
+}
+
+pub async fn upload_comment_screenshots(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path(comment_id): Path<String>,
+    mut multipart: axum::extract::Multipart,
+) -> AppResult<Json<serde_json::Value>> {
+    let comment = sqlx::query(
+        "SELECT c.id, c.task_id, c.author_type, c.author_id, c.author_name, c.body, c.created_at, t.project_id
+         FROM comments c JOIN tasks t ON t.id = c.task_id WHERE c.id = ?",
+    )
+    .bind(&comment_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(|| AppError::not_found("Comment not found"))?;
+
+    let project_id: String = comment.get("project_id");
+    require_project_access(&state.pool, &project_id, &user).await?;
+
+    let mut uploaded = Vec::new();
+    let storage_dir = std::path::Path::new("storage/screenshots");
+    std::fs::create_dir_all(storage_dir)?;
+
+    while let Some(field) = multipart.next_field().await? {
+        let name = field.name().unwrap_or("").to_string();
+        if !name.starts_with("screenshot") {
+            continue;
+        }
+        let filename = field.file_name().unwrap_or("screenshot.png").to_string();
+        let content_type = field.content_type().unwrap_or("image/png").to_string();
+        let data = field.bytes().await?;
+        let size = data.len() as i64;
+
+        if size > 10_000_000 {
+            return Err(AppError::bad_request("Screenshot too large (max 10MB)"));
+        }
+
+        let allowed = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+        if !allowed.contains(&content_type.as_str()) {
+            return Err(AppError::bad_request("Invalid image type"));
+        }
+
+        let id = short_id("scr");
+        let ext = match content_type.as_str() {
+            "image/png" => "png",
+            "image/jpeg" => "jpg",
+            "image/webp" => "webp",
+            "image/gif" => "gif",
+            _ => "png",
+        };
+        let stored_name = format!("{}.{}", id, ext);
+        let path = storage_dir.join(&stored_name);
+        std::fs::write(&path, &data)?;
+
+        sqlx::query(
+            "INSERT INTO comment_screenshots(id, comment_id, filename, content_type, size_bytes, created_at) VALUES(?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&id)
+        .bind(&comment_id)
+        .bind(&filename)
+        .bind(&content_type)
+        .bind(size)
+        .bind(now_iso())
+        .execute(&state.pool)
+        .await?;
+
+        uploaded.push(json!({
+            "id": id,
+            "filename": filename,
+            "content_type": content_type,
+            "size_bytes": size,
+            "url": format!("/api/screenshots/{}/{}", comment_id, stored_name),
+        }));
+    }
+
+    Ok(Json(json!({ "screenshots": uploaded })))
+}
+
+pub async fn serve_comment_screenshot(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path((comment_id, filename)): Path<(String, String)>,
+) -> AppResult<axum::response::Response> {
+    let comment = sqlx::query(
+        "SELECT c.id, c.task_id, c.author_type, c.author_id, c.author_name, c.body, c.created_at, t.project_id
+         FROM comments c JOIN tasks t ON t.id = c.task_id WHERE c.id = ?",
+    )
+    .bind(&comment_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(|| AppError::not_found("Comment not found"))?;
+
+    let project_id: String = comment.get("project_id");
+    require_project_access(&state.pool, &project_id, &user).await?;
+
+    let path = std::path::Path::new("storage/screenshots").join(&filename);
+    if !path.exists() {
+        return Err(AppError::not_found("Screenshot not found"));
+    }
+
+    let data = std::fs::read(&path)?;
+    let content_type = sqlx::query_scalar::<_, String>(
+        "SELECT content_type FROM comment_screenshots WHERE comment_id = ? AND filename LIKE ?",
+    )
+    .bind(&comment_id)
+    .bind(format!("%{}", filename.split('.').last().unwrap_or("png")))
+    .fetch_optional(&state.pool)
+    .await?
+    .unwrap_or_else(|| "image/png".to_string());
+
+    Ok(axum::response::Response::builder()
+        .header("Content-Type", content_type)
+        .header("Cache-Control", "public, max-age=31536000, immutable")
+        .body(axum::body::Body::from(data))?)
 }

@@ -443,6 +443,11 @@ h3 { font-size: 13px; font-weight: 500; }
 .comment .text { font-size: 12.5px; color: var(--text-soft); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 3px; }
 .comment-form { display: flex; gap: 8px; margin-top: 10px; align-items: flex-end; }
 .comment-form .textarea { min-height: 58px; }
+
+.comment-shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; margin-top: 6px; }
+.comment-shot { display: block; border-radius: 6px; overflow: hidden; border: 1px solid var(--border); background: var(--bg); }
+.comment-shot img { width: 100%; height: auto; display: block; max-height: 240px; object-fit: contain; transition: transform 0.15s ease; }
+.comment-shot:hover img { transform: scale(1.02); }
 .activity { display: flex; gap: 8px; font-size: 11px; color: var(--muted); padding: 5px 0; }
 .activity .a-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--border-strong); margin-top: 6px; flex: none; }
 .activity .a-time { color: var(--faint); margin-left: auto; white-space: nowrap; }
