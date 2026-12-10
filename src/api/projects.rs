@@ -200,7 +200,7 @@ pub async fn get_project(
     .await?;
 
     let tasks = crate::api::tasks::tasks_for_project(&state.pool, &id).await?;
-    let agents = crate::api::agents::agents_for_project(&state.pool, &id).await?;
+    let agents = crate::api::agents::agents_for_project(&state.pool, &id, &user.id).await?;
 
     let open_questions: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM questions WHERE project_id = ? AND status = 'open'",

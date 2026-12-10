@@ -41,13 +41,34 @@ FROM agents a JOIN projects p ON p.id = a.project_id"#;
 pub async fn agents_for_project(
     pool: &sqlx::SqlitePool,
     project_id: &str,
+    viewer_id: &str,
 ) -> AppResult<Vec<Agent>> {
-    let sql = format!("{AGENT_SELECT} WHERE a.project_id = ? ORDER BY a.created_at DESC");
+    // Show agents that belong to this board plus the viewer's own account-wide
+    // agents, which can be used and bound to this board from the same client.
+    let sql = format!(
+        "{AGENT_SELECT} WHERE a.project_id = ? OR a.created_by = ? ORDER BY a.created_at DESC"
+    );
     let rows = sqlx::query_as::<_, AgentRow>(&sql)
         .bind(project_id)
+        .bind(viewer_id)
         .fetch_all(pool)
         .await?;
-    Ok(rows.into_iter().map(Agent::from).collect())
+    let mut agents: Vec<Agent> = rows.into_iter().map(Agent::from).collect();
+    // Only show Start for a session that is actually bound to this board.
+    for agent in &mut agents {
+        let session_project: Option<String> = sqlx::query_scalar(
+            "SELECT project_id FROM agent_sessions
+             WHERE agent_kind = 'project' AND agent_id = ?
+             ORDER BY updated_at DESC LIMIT 1",
+        )
+        .bind(&agent.id)
+        .fetch_optional(pool)
+        .await?;
+        if session_project.as_deref() != Some(project_id) {
+            agent.session_status = None;
+        }
+    }
+    Ok(agents)
 }
 
 async fn agent_project(pool: &sqlx::SqlitePool, agent_id: &str) -> AppResult<String> {
@@ -64,7 +85,7 @@ pub async fn list_agents(
     Path(project_id): Path<String>,
 ) -> AppResult<Json<serde_json::Value>> {
     require_project_access(&state.pool, &project_id, &user).await?;
-    let agents = agents_for_project(&state.pool, &project_id).await?;
+    let agents = agents_for_project(&state.pool, &project_id, &user.id).await?;
     Ok(Json(json!({ "agents": agents })))
 }
 

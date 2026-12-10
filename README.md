@@ -98,6 +98,10 @@ bound to its own board. Their generated plugins use unique names
 (`agent_tasks_<suffix>`, `/next-task-<suffix>` and
 `/agent-tasks-assign-<suffix>`) so they do not collide with a workspace plugin.
 
+Your own account-wide agents also appear in the **Agents** panel of every
+project you can access, marked with their home board, so one laptop agent can
+be reused everywhere without creating duplicates.
+
 Tick **Restrict this token to this project only** when creating or editing an
 agent to keep a bot locked to its home board. A restricted token refuses to
 assign its session to any other project.

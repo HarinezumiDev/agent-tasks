@@ -803,13 +803,16 @@ function openAgentsModal() {
   const rows = project.agents.map((agent) => {
     const assignedCount = agentTaskCounts.get(agent.name) || 0;
     const status = agent.status || 'offline';
+    const statusLabel = status === 'online' ? 'Online' : status === 'idle' ? 'Idle' : status === 'revoked' ? 'Revoked' : 'Offline';
+    const statusClass = status === 'online' ? 'status-online' : status === 'idle' ? 'status-idle' : status === 'revoked' ? 'status-revoked' : 'status-offline';
     const hasSession = !!agent.session_status;
     const canStart = hasSession && status !== 'revoked';
     const assignCmd = agent.assign_command || agent.plugin_command;
+    const home = agent.project_id !== project.project.id ? ` · from ${agent.project_name}` : '';
     return `<div class="agent-modal-row">
       <span class="status-dot ${statusClass}" title="${statusLabel}"></span>
       <span class="agent-name">${esc(agent.name)}</span>
-      <span class="agent-meta">${esc(agent.token_prefix)} · ${esc(permissionsSummary(agent.permissions))}</span>
+      <span class="agent-meta">${esc(agent.token_prefix)} · ${esc(permissionsSummary(agent.permissions))}${esc(home)}</span>
       ${assignedCount > 0 ? `<span class="agent-task-count">${assignedCount} task${assignedCount > 1 ? 's' : ''}</span>` : ''}
       ${canManage ? `<div class="agent-actions">
         <button class="btn btn-sm" type="button" data-action="edit-agent" data-id="${esc(agent.id)}">${icon('settings')}</button>
