@@ -218,11 +218,9 @@ pub async fn start_agent_task(
 
     let now = now_iso();
     let signaled = sqlx::query(
-        "UPDATE agent_sessions SET pending_start = 1, updated_at = ?
-         WHERE project_id = ? AND agent_kind = 'project' AND agent_id = ?",
+        "UPDATE agent_sessions SET pending_start = 1, updated_at = ? WHERE agent_id = ?",
     )
     .bind(&now)
-    .bind(&project_id)
     .bind(&id)
     .execute(&state.pool)
     .await?

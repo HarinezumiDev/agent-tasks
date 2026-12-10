@@ -36,11 +36,20 @@ pub fn render_workspace_plugin(base_url: &str, token: &str) -> GeneratedPlugin {
     let install_path = ".opencode/plugins/agent-tasks/index.ts".to_string();
 
     let template = include_str!("../templates/workspace_plugin.ts");
-    let source = render_template(template, &[
-        ("{base_url}", &serde_json::to_string(base_url).unwrap_or_else(|_| "\"\"".into())),
-        ("{token}", &serde_json::to_string(token).unwrap_or_else(|_| "\"\"".into())),
-        ("{install_path}", &install_path),
-    ]);
+    let source = render_template(
+        template,
+        &[
+            (
+                "{base_url}",
+                &serde_json::to_string(base_url).unwrap_or_else(|_| "\"\"".into()),
+            ),
+            (
+                "{token}",
+                &serde_json::to_string(token).unwrap_or_else(|_| "\"\"".into()),
+            ),
+            ("{install_path}", &install_path),
+        ],
+    );
 
     GeneratedPlugin {
         source,
@@ -73,17 +82,26 @@ pub fn render_plugin(
     let install_path = format!(".opencode/plugins/{folder}/index.ts");
 
     let template = include_str!("../templates/project_plugin.ts");
-    let source = render_template(template, &[
-        ("{base_url}", &serde_json::to_string(base_url).unwrap_or_else(|_| "\"\"".into())),
-        ("{token}", &serde_json::to_string(token).unwrap_or_else(|_| "\"\"".into())),
-        ("{project_name}", &project_name),
-        ("{plugin_id}", &plugin_id),
-        ("{server}", &server),
-        ("{command}", &command),
-        ("{assign_command}", &assign_command),
-        ("{folder}", &folder),
-        ("{install_path}", &install_path),
-    ]);
+    let source = render_template(
+        template,
+        &[
+            (
+                "{base_url}",
+                &serde_json::to_string(base_url).unwrap_or_else(|_| "\"\"".into()),
+            ),
+            (
+                "{token}",
+                &serde_json::to_string(token).unwrap_or_else(|_| "\"\"".into()),
+            ),
+            ("{project_name}", &project_name),
+            ("{plugin_id}", &plugin_id),
+            ("{server}", &server),
+            ("{command}", &command),
+            ("{assign_command}", &assign_command),
+            ("{folder}", &folder),
+            ("{install_path}", &install_path),
+        ],
+    );
 
     GeneratedPlugin {
         source,

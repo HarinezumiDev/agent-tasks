@@ -1,8 +1,8 @@
 # Agent Tasks
 
 A minimal self-hosted task board for humans and AI agents. Think Planka's board
-workflow, but with project-scoped agent tokens, an MCP server, and an OpenCode
-plugin so an agent can pick up tasks without being prompted for every step.
+workflow, but with scoped agent tokens, an MCP server, and an OpenCode plugin
+so an agent can pick up tasks without being prompted for every step.
 
 - Rust backend (Axum + SQLite), single binary, embedded frontend — no Node build step.
 - Dark, minimal UI in the spirit of [h-net.work](https://h-net.work) / [tools.h-net.work](https://tools.h-net.work).
@@ -89,21 +89,36 @@ own or belong to. One plugin, one MCP server, all boards.
    session to a board. The web **Start** button then wakes that session, and
    the agent claims work itself with `next_task`.
 
-### Optional: project-scoped tokens
+### Project agents: account-wide by default
 
-For restricted bots that must only see one board, open the project →
-**Agents** and create an agent there. These tokens are scoped to that project
-and can also be used on the same device. Their generated plugins use unique
-names (`agent_tasks_<suffix>`, `/next-task-<suffix>` and
+Open a project → **Agents** to create an agent token from that board. Project
+agents are account-wide by default: one OpenCode client can switch the same
+token between every project you own or belong to, and each chat/session is
+bound to its own board. Their generated plugins use unique names
+(`agent_tasks_<suffix>`, `/next-task-<suffix>` and
 `/agent-tasks-assign-<suffix>`) so they do not collide with a workspace plugin.
+
+Tick **Restrict this token to this project only** when creating or editing an
+agent to keep a bot locked to its home board. A restricted token refuses to
+assign its session to any other project.
+
+Switch the current chat between boards at any time:
+
+```text
+/agent-tasks-assign <project name or id>
+```
+
+The board shows every connected OpenCode session under the project it is bound
+to, with a **Start** button for that exact chat. **Start all** wakes every
+session bound to the project.
 
 ### Agent visibility on the board
 
 - **Task cards** show a green "working" indicator only while the agent is online.
 - **Project board sidebar** lists all agents, their session status and assigned tasks.
-- **Start / Start all** sends a wake signal to OpenCode sessions that ran
-  `/agent-tasks-assign`. The agent then claims its own next task with
-  `next_task`; the web UI never assigns tasks.
+- **Connected sessions** lists the OpenCode chats bound to the project. Each row
+  can be started individually, so one client can serve several boards with
+  different sessions.
 
 The MCP server exposes these tools:
 
@@ -142,11 +157,15 @@ references.
 - Passwords are hashed with Argon2.
 - Agent tokens are random 256-bit values, stored as SHA-256 hashes; the plaintext
   is only returned when a token is created or rotated.
-- An agent token is scoped to exactly one project and a set of permissions.
-  Revoke a token to cut off a running agent immediately.
+- A project agent token follows its owning user's project access and a set of
+  permissions. Tick **Restrict** to lock it to one project. Revoke a token to
+  cut off a running agent immediately.
 - The generated plugin embeds a token in a file. Keep it out of version control
   and treat it as a secret.
-- **Plugin updates**: When upgrading Agent Tasks, re-download the OpenCode plugin from the UI (Settings → Workspace tokens or Project → Agents) to get new features like `list_projects` and updated command names. The old plugin will still work but won't have new capabilities.
+- **Plugin updates**: the generated plugin is a thin wrapper that fetches work
+  prompts and instructions from `/api/plugin/config` at runtime. Server-side
+  logic changes need no re-download. Re-download only if the token changes
+  (rotation) or the plugin file itself is lost.
 
 ## Development
 

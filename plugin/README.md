@@ -18,21 +18,27 @@ or globally:
 
 Reload OpenCode. The plugin registers a remote MCP server named `agent_tasks`
 pointing at `<PUBLIC_URL>/mcp`, authenticating with the workspace token. It also
-adds `/next-task`. The agent calls `list_projects`, passes `project_id` to
-project-specific tools, and can call `next_task` without a project id to pick
-work across all accessible projects.
+adds `/next-task` and `/agent-tasks-assign`.
 
-**Plugin update**: Run `/agent-tasks-update` in OpenCode to fetch the latest
-plugin from the server. The plugin source code is returned as the command
-output — copy it from the OpenCode UI, paste into your plugin file, and reload
-OpenCode.
+Bind the current chat to a board with `/agent-tasks-assign <project>` or start
+work immediately with `/next-task`. The board then shows the connected session
+under that project, and its **Start** button wakes this exact chat.
 
-## Project-scoped plugins
+The plugin is a thin wrapper: it only stores the server URL and token, and
+fetches prompts and instructions from `/api/plugin/config` at runtime. Server
+logic updates therefore need no plugin re-download.
 
-For restricted bots, create an agent under a project's **Agents** panel. Its
-plugin is scoped to one project and uses unique names
-(`agent_tasks_<suffix>`, `/next-task-<suffix>`) so it can coexist with the
-workspace plugin and other project plugins.
+## Project agents
+
+Create an agent under a project's **Agents** panel to get a plugin with unique
+names (`agent_tasks_<suffix>`, `/next-task-<suffix>`,
+`/agent-tasks-assign-<suffix>`) so it can coexist with a workspace plugin and
+other project plugins.
+
+Project agents are account-wide by default: one OpenCode client can switch the
+same token between every project the owning user can access, while each chat is
+bound to its own board. Tick **Restrict this token to this project only** to
+lock a bot to its home project.
 
 `agent-tasks.ts` in this directory is the environment-configured template for
 manual installs:
@@ -42,10 +48,4 @@ AGENT_TASKS_URL=https://tasks.example.com
 AGENT_TASKS_TOKEN=<agent token>
 ```
 
-The token is tied to one project and a set of permissions managed in the web UI.
-Revoke or rotate it there at any time.
-
-**Plugin update**: Run `/agent-tasks-update` in OpenCode to fetch the latest
-plugin from the server. The plugin source code is returned as the command
-output — copy it from the OpenCode UI, paste into your plugin file, and reload
-OpenCode.
+Revoke or rotate a token in the web UI at any time.

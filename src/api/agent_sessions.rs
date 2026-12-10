@@ -25,6 +25,8 @@ pub struct PollSessionQuery {
 pub struct StartProjectRequest {
     #[serde(default)]
     pub agent_id: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
 }
 
 struct SessionToken {
@@ -34,6 +36,7 @@ struct SessionToken {
     project_id: Option<String>,
     project_name: Option<String>,
     owner_id: Option<String>,
+    restricted: bool,
 }
 
 fn bearer_token(headers: &HeaderMap) -> AppResult<String> {
@@ -54,9 +57,9 @@ async fn resolve_token(pool: &sqlx::SqlitePool, headers: &HeaderMap) -> AppResul
     let token = bearer_token(headers)?;
     let hash = token_hash(&token);
 
-    if let Some((id, project_id, project_name, owner_id, revoked)) =
-        sqlx::query_as::<_, (String, String, String, Option<String>, bool)>(
-            "SELECT a.id, a.project_id, p.name, a.created_by, a.revoked
+    if let Some((id, project_id, project_name, owner_id, permissions, revoked)) =
+        sqlx::query_as::<_, (String, String, String, Option<String>, String, bool)>(
+            "SELECT a.id, a.project_id, p.name, a.created_by, a.permissions, a.revoked
              FROM agents a JOIN projects p ON p.id = a.project_id
              WHERE a.token_hash = ?",
         )
@@ -72,6 +75,10 @@ async fn resolve_token(pool: &sqlx::SqlitePool, headers: &HeaderMap) -> AppResul
             .bind(&id)
             .execute(pool)
             .await;
+        let restricted = serde_json::from_str::<crate::models::AgentPermissions>(&permissions)
+            .map(|perms| perms.restricted)
+            .unwrap_or(false);
+        let restricted = restricted || owner_id.is_none();
         return Ok(SessionToken {
             kind: "project",
             agent_id: id,
@@ -79,6 +86,7 @@ async fn resolve_token(pool: &sqlx::SqlitePool, headers: &HeaderMap) -> AppResul
             project_id: Some(project_id),
             project_name: Some(project_name),
             owner_id,
+            restricted,
         });
     }
 
@@ -104,6 +112,7 @@ async fn resolve_token(pool: &sqlx::SqlitePool, headers: &HeaderMap) -> AppResul
             project_id: None,
             project_name: None,
             owner_id: Some(user_id),
+            restricted: false,
         });
     }
 
@@ -114,21 +123,13 @@ async fn accessible_projects(
     pool: &sqlx::SqlitePool,
     owner_id: &str,
 ) -> AppResult<Vec<(String, String)>> {
-    let role: String = sqlx::query_scalar("SELECT role FROM users WHERE id = ?")
-        .bind(owner_id)
-        .fetch_optional(pool)
-        .await?
-        .unwrap_or_else(|| "user".to_string());
-
     let rows = sqlx::query_as::<_, (String, String)>(
         "SELECT p.id, p.name FROM projects p
-         WHERE ? = 'admin'
-            OR p.owner_id = ?
+         WHERE p.owner_id = ?
             OR EXISTS(SELECT 1 FROM project_members pm
                       WHERE pm.project_id = p.id AND pm.user_id = ?)
          ORDER BY p.updated_at DESC",
     )
-    .bind(&role)
     .bind(owner_id)
     .bind(owner_id)
     .fetch_all(pool)
@@ -179,15 +180,18 @@ pub async fn assign_session(
     let token = resolve_token(&state.pool, &headers).await?;
     let requested = body.project.as_deref().unwrap_or("").trim();
 
-    let (project_id, project_name) = if let (Some(project_id), Some(project_name)) =
-        (token.project_id.clone(), token.project_name.clone())
-    {
+    let (project_id, project_name) = if token.restricted {
+        let project_id = token
+            .project_id
+            .clone()
+            .ok_or_else(|| AppError::bad_request("Agent token has no project"))?;
+        let project_name = token.project_name.clone().unwrap_or_default();
         if !requested.is_empty()
             && requested != project_id
             && !project_name.eq_ignore_ascii_case(requested)
         {
             return Err(AppError::bad_request(format!(
-                "This token only has access to project \"{project_name}\"."
+                "This token is restricted to project \"{project_name}\". Remove the restriction to use it across projects."
             )));
         }
         (project_id, project_name)
@@ -207,7 +211,14 @@ pub async fn assign_session(
         }
 
         let found = if requested.is_empty() {
-            if projects.len() == 1 {
+            // A project agent defaults to its home board; a workspace token
+            // with a single project uses that project.
+            if token.kind == "project" {
+                token
+                    .project_id
+                    .as_ref()
+                    .and_then(|home| projects.iter().find(|(id, _)| id == home).cloned())
+            } else if projects.len() == 1 {
                 Some(projects[0].clone())
             } else {
                 None
@@ -317,12 +328,31 @@ pub async fn start_project(
 ) -> AppResult<Json<serde_json::Value>> {
     require_project_manage(&state.pool, &project_id, &user).await?;
 
-    let agent_id = body.and_then(|Json(b)| b.agent_id);
+    let body = body.map(|Json(b)| b);
+    let session_id = body
+        .as_ref()
+        .and_then(|b| b.session_id.as_deref())
+        .filter(|v| !v.is_empty());
+    let agent_id = body
+        .as_ref()
+        .and_then(|b| b.agent_id.as_deref())
+        .filter(|v| !v.is_empty());
     let now = now_iso();
-    let signaled = if let Some(agent_id) = agent_id.as_deref().filter(|v| !v.is_empty()) {
+    let signaled = if let Some(session_id) = session_id {
         sqlx::query(
             "UPDATE agent_sessions SET pending_start = 1, updated_at = ?
-             WHERE project_id = ? AND agent_kind = 'project' AND agent_id = ?",
+             WHERE project_id = ? AND session_id = ?",
+        )
+        .bind(&now)
+        .bind(&project_id)
+        .bind(session_id)
+        .execute(&state.pool)
+        .await?
+        .rows_affected()
+    } else if let Some(agent_id) = agent_id {
+        sqlx::query(
+            "UPDATE agent_sessions SET pending_start = 1, updated_at = ?
+             WHERE project_id = ? AND agent_id = ?",
         )
         .bind(&now)
         .bind(&project_id)

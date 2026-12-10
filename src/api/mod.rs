@@ -29,6 +29,10 @@ pub fn router() -> Router<AppState> {
                 .delete(projects::delete_project),
         )
         .route("/projects/{id}/members", post(projects::add_member))
+        .route(
+            "/projects/{id}/sessions",
+            get(projects::get_project_sessions),
+        )
         .route("/projects/{id}/start", post(agent_sessions::start_project))
         .route("/plugin/config", get(agents::get_plugin_config))
         .route("/agent/assign", post(agent_sessions::assign_session))

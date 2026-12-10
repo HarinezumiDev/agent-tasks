@@ -28,6 +28,7 @@ const ICONS = {
   lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   refresh: '<path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/>',
   board: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/>',
+  terminal: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/>',
 };
 
 function icon(name, cls = '') {
@@ -253,18 +254,25 @@ async function refreshAgentStatus() {
   if (!location.hash.startsWith('#/projects/')) return;
   const id = state.projectData.project.id;
   try {
-    const data = await api(`/projects/${id}/agents`);
+    const [agentsData, sessionsData] = await Promise.all([
+      api(`/projects/${id}/agents`),
+      api(`/projects/${id}/sessions`),
+    ]);
     if (!state.projectData || state.projectData.project.id !== id) return;
-    state.projectData.agents = data.agents || [];
+    state.projectData.agents = agentsData.agents || [];
+    state.projectData.sessions = sessionsData.sessions || [];
     const project = state.projectData;
     const canManage = project.role === 'owner' || project.role === 'admin';
-    const html = agentStatusPanelHtml(project.agents, project.tasks, canManage);
-    const current = document.getElementById('agent-status-panel');
-    if (current && html) {
-      const holder = document.createElement('div');
-      holder.innerHTML = html;
-      current.replaceWith(holder.firstElementChild);
-    }
+    const replacePanel = (panelId, html) => {
+      const current = document.getElementById(panelId);
+      if (current && html) {
+        const holder = document.createElement('div');
+        holder.innerHTML = html;
+        current.replaceWith(holder.firstElementChild);
+      }
+    };
+    replacePanel('agent-status-panel', agentStatusPanelHtml(project.agents, project.tasks, canManage));
+    replacePanel('session-status-panel', sessionStatusPanelHtml(project.sessions || [], canManage));
   } catch { /* ignore */ }
 }
 
@@ -547,6 +555,39 @@ function agentStatusPanelHtml(agents, tasks, canManage) {
   </div>`;
 }
 
+function sessionStatusPanelHtml(sessions, canManage) {
+  if (!sessions.length) {
+    return `<div class="agent-status-panel" id="session-status-panel">
+      <div class="agent-status-header"><span>${icon('terminal')} Connected sessions</span>
+        ${canManage ? `<span class="agent-hint">Run <code>/agent-tasks-assign &lt;project&gt;</code> in OpenCode to bind a chat here</span>` : ''}
+      </div>
+    </div>`;
+  }
+  return `<div class="agent-status-panel" id="session-status-panel">
+    <div class="agent-status-header">
+      <span>${icon('terminal')} Connected sessions</span>
+      <span class="status-legend">
+        <span class="legend-item"><span class="status-dot status-online"></span>Online</span>
+        <span class="legend-item"><span class="status-dot status-idle"></span>Idle</span>
+        <span class="legend-item"><span class="status-dot status-offline"></span>Offline</span>
+      </span>
+      ${canManage ? `<button class="btn btn-sm" type="button" data-action="start-project">${icon('play')} Start all</button>` : ''}
+    </div>
+    ${sessions.map((session) => {
+      const status = session.status || 'offline';
+      const statusLabel = status === 'online' ? 'Online' : status === 'idle' ? 'Idle' : 'Offline';
+      const statusClass = status === 'online' ? 'status-online' : status === 'idle' ? 'status-idle' : 'status-offline';
+      return `<div class="agent-status-row">
+        <span class="status-dot ${statusClass}" title="${statusLabel}"></span>
+        <span class="status-label">${statusLabel}</span>
+        <span class="agent-name">${esc(session.agent_name)}</span>
+        <span class="agent-meta mono">${esc(session.session_id.slice(0, 12))}…</span>
+        ${canManage ? `<button class="btn btn-sm btn-primary agent-start-btn" type="button" data-action="start-session" data-session="${esc(session.session_id)}">${icon('play')} Start</button>` : ''}
+      </div>`;
+    }).join('')}
+  </div>`;
+}
+
 function renderProjectView() {
   const project = state.projectData;
   if (!project) return;
@@ -581,6 +622,7 @@ function renderProjectView() {
 
   // Build agent status panel - show all project agents with real-time status
   const agentStatusPanel = agentStatusPanelHtml(project.agents, project.tasks, canManage);
+  const sessionStatusPanel = sessionStatusPanelHtml(project.sessions || [], canManage);
 
   const content = `<div class="content">
     <div class="page-head">
@@ -599,6 +641,7 @@ function renderProjectView() {
       <div class="add-column"><button class="btn" type="button" data-action="add-list">${icon('plus')} Add list</button></div>
     </div></div>
     ${agentStatusPanel}
+    ${sessionStatusPanel}
     <div class="row" style="margin-top:14px;color:var(--faint);font-size:10.5px">
       <span style="margin-left:auto">Updated ${fmtAgo(p.updated_at)}</span>
     </div>
@@ -700,7 +743,7 @@ function permissionsSummary(permissions) {
   return enabled.length ? enabled.join(', ') : 'none';
 }
 
-function permissionChecks(permissions = {}, prefix = '') {
+function permissionChecks(permissions = {}, prefix = '', includeScope = false) {
   const items = [
     ['read', 'Read tasks, comments and questions'],
     ['create_tasks', 'Create tasks'],
@@ -711,13 +754,19 @@ function permissionChecks(permissions = {}, prefix = '') {
     ['complete_tasks', 'Complete tasks'],
     ['delete_tasks', 'Delete tasks'],
   ];
-  return `<div class="col" style="gap:7px">${items.map(([key, label]) => `<label class="check"><input type="checkbox" name="${prefix}${key}" ${permissions[key] ? 'checked' : ''} /><span>${label}</span></label>`).join('')}</div>`;
+  const checks = items.map(([key, label]) => `<label class="check"><input type="checkbox" name="${prefix}${key}" ${permissions[key] ? 'checked' : ''} /><span>${label}</span></label>`).join('');
+  const scope = includeScope
+    ? `<label class="check"><input type="checkbox" name="${prefix}restricted" ${permissions.restricted ? 'checked' : ''} /><span>Restrict this token to this project only</span></label>`
+    : '';
+  return `<div class="col" style="gap:7px">${checks}${scope}</div>`;
 }
 
 function readPermissions(form, prefix = '') {
   const keys = ['read', 'create_tasks', 'move_tasks', 'edit_tasks', 'comment', 'ask_questions', 'complete_tasks', 'delete_tasks'];
   const out = {};
   for (const key of keys) out[key] = !!form.querySelector(`[name="${prefix}${key}"]`)?.checked;
+  const restricted = form.querySelector(`[name="${prefix}restricted"]`);
+  if (restricted) out.restricted = !!restricted.checked;
   return out;
 }
 
@@ -772,12 +821,12 @@ function openAgentsModal() {
   }).join('');
 
   openModal(`${modalHead('Agents', project.project.name)}<div class="modal-body col">
-    <div class="warn-box">Agents get a scoped token for this project. Create an agent to get a token and download the OpenCode plugin. Tokens are shown only once; use <span class="strong">New token</span> to rotate.</div>
+    <div class="warn-box">Agents are account-wide by default: one OpenCode client can switch a session between any projects you own or belong to. Tick <span class="strong">Restrict</span> to keep a bot locked to this project. Tokens are shown only once; use <span class="strong">New token</span> to rotate.</div>
     <div class="panel" style="box-shadow:none">${rows || '<div class="panel-body muted">No agents yet.</div>'}</div>
     ${canManage ? `<div class="divider"></div>
       <form data-form="create-agent" class="col">
         <div class="field"><label>New agent</label><input class="input" name="name" placeholder="e.g. OpenCode builder" required /></div>
-        <div><div class="small strong" style="margin-bottom:7px">Permissions</div>${permissionChecks({ read: true, move_tasks: true, edit_tasks: true, comment: true, ask_questions: true, complete_tasks: true })}</div>
+        <div><div class="small strong" style="margin-bottom:7px">Permissions</div>${permissionChecks({ read: true, move_tasks: true, edit_tasks: true, comment: true, ask_questions: true, complete_tasks: true }, '', true)}</div>
         <div class="form-actions"><button class="btn btn-primary" type="submit">${icon('bot')} Create agent token</button></div>
       </form>` : ''}
   </div>`, 'medium');
@@ -835,7 +884,7 @@ function openEditAgentModal(agentId) {
     <form data-form="update-agent" data-id="${esc(agent.id)}">
       <div class="modal-body col">
         <div class="field"><label>Name</label><input class="input" name="name" value="${esc(agent.name)}" required /></div>
-        ${permissionChecks(agent.permissions)}
+        ${permissionChecks(agent.permissions, '', true)}
       </div>
       <div class="modal-foot"><button class="btn" type="button" data-action="close-modal">Cancel</button><button class="btn btn-primary" type="submit">Save permissions</button></div>
     </form>`);
@@ -1461,6 +1510,28 @@ async function handleAction(action, dataset) {
         const result = await api(`/projects/${projectId}/start`, { method: 'POST', body: { agent_id: agent.id } });
         if (result.started) {
           toast(`Start signal sent to ${esc(agentName)}`, 'success');
+        } else {
+          toast(result.message, 'info', 9000);
+        }
+        await loadProject(projectId);
+        renderProjectView();
+      } catch (error) {
+        toast(error.message, 'error');
+      } finally {
+        if (btn) { btn.disabled = false; btn.innerHTML = `${icon('play')} Start`; }
+      }
+      break;
+    }
+    case 'start-session': {
+      const projectId = state.projectData?.project.id;
+      const sessionId = dataset.session;
+      if (!projectId || !sessionId) return;
+      const btn = document.querySelector(`[data-action="start-session"][data-session="${esc(sessionId)}"]`);
+      if (btn) { btn.disabled = true; btn.textContent = 'Starting...'; }
+      try {
+        const result = await api(`/projects/${projectId}/start`, { method: 'POST', body: { session_id: sessionId } });
+        if (result.started) {
+          toast('Start signal sent to the session', 'success');
         } else {
           toast(result.message, 'info', 9000);
         }

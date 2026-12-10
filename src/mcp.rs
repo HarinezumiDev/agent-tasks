@@ -126,6 +126,7 @@ struct ProjectAgentRow {
     owner_id: Option<String>,
     permissions: String,
     revoked: bool,
+    role: String,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -154,8 +155,11 @@ async fn authenticate(state: &AppState, headers: &HeaderMap) -> AppResult<AgentI
 
     if let Some(agent) = sqlx::query_as::<_, ProjectAgentRow>(
         r#"SELECT a.id, a.project_id, p.name AS project_name, a.name,
-                  a.created_by AS owner_id, a.permissions, a.revoked
-           FROM agents a JOIN projects p ON p.id = a.project_id
+                  a.created_by AS owner_id, a.permissions, a.revoked,
+                  COALESCE(u.role, 'user') AS role
+           FROM agents a
+           JOIN projects p ON p.id = a.project_id
+           LEFT JOIN users u ON u.id = a.created_by
            WHERE a.token_hash = ?"#,
     )
     .bind(&hash)
@@ -181,7 +185,7 @@ async fn authenticate(state: &AppState, headers: &HeaderMap) -> AppResult<AgentI
             permissions: agent.permissions,
             revoked: agent.revoked,
             kind: "project".to_string(),
-            is_admin: false,
+            is_admin: agent.role == "admin",
         });
     }
 
@@ -567,17 +571,16 @@ async fn accessible_projects(
     user_id: &str,
     is_admin: bool,
 ) -> AppResult<Vec<ProjectRef>> {
+    let _ = is_admin;
     let rows = sqlx::query_as::<_, (String, String)>(
         r#"SELECT p.id, p.name FROM projects p
            WHERE p.owner_id = ?
               OR EXISTS (SELECT 1 FROM project_members pm
                          WHERE pm.project_id = p.id AND pm.user_id = ?)
-              OR ? = 1
            ORDER BY p.created_at"#,
     )
     .bind(user_id)
     .bind(user_id)
-    .bind(is_admin)
     .fetch_all(pool)
     .await?;
     Ok(rows
@@ -593,7 +596,10 @@ async fn resolve_project(
 ) -> AppResult<(String, String)> {
     let requested = arg(args, "project_id");
 
-    if agent.kind == "project" {
+    let restricted_project =
+        agent.kind == "project" && (agent.perms().restricted || agent.owner_id.is_none());
+
+    if restricted_project {
         if let Some(id) = requested {
             if id != agent.project_id {
                 return Err(AppError::not_found("Project not found or not accessible"));
@@ -621,6 +627,35 @@ async fn resolve_project(
             .ok_or_else(|| AppError::not_found("Project not found or not accessible"));
     }
 
+    // A project agent works on the board its latest OpenCode session was
+    // assigned to, so switching projects from one client keeps working even
+    // for plugins that do not send project_id yet.
+    if agent.kind == "project" {
+        let latest_session_project: Option<String> = sqlx::query_scalar(
+            "SELECT project_id FROM agent_sessions
+             WHERE agent_kind = 'project' AND agent_id = ?
+             ORDER BY updated_at DESC LIMIT 1",
+        )
+        .bind(&agent.id)
+        .fetch_optional(pool)
+        .await?;
+        if let Some(session_project) = latest_session_project {
+            if let Some(found) = projects
+                .iter()
+                .find(|project| project.id == session_project)
+            {
+                return Ok((found.id.clone(), found.name.clone()));
+            }
+        }
+        if let Some(home) = projects
+            .iter()
+            .find(|project| project.id == agent.project_id)
+        {
+            return Ok((home.id.clone(), home.name.clone()));
+        }
+        return Ok((agent.project_id.clone(), agent.project_name.clone()));
+    }
+
     if projects.len() == 1 {
         let project = projects.into_iter().next().unwrap();
         return Ok((project.id, project.name));
@@ -632,7 +667,7 @@ async fn resolve_project(
 }
 
 async fn list_projects_value(pool: &sqlx::SqlitePool, agent: &AgentIdentity) -> AppResult<Value> {
-    if agent.kind == "project" {
+    if agent.kind == "project" && (agent.perms().restricted || agent.owner_id.is_none()) {
         let task_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tasks WHERE project_id = ?")
             .bind(&agent.project_id)
             .fetch_one(pool)
@@ -672,7 +707,6 @@ async fn list_projects_value(pool: &sqlx::SqlitePool, agent: &AgentIdentity) -> 
            WHERE p.owner_id = ?
               OR EXISTS (SELECT 1 FROM project_members pm
                          WHERE pm.project_id = p.id AND pm.user_id = ?)
-              OR ? = 1
            ORDER BY p.created_at"#,
     )
     .bind(user_id)
@@ -680,7 +714,6 @@ async fn list_projects_value(pool: &sqlx::SqlitePool, agent: &AgentIdentity) -> 
     .bind(user_id)
     .bind(user_id)
     .bind(user_id)
-    .bind(agent.is_admin)
     .fetch_all(pool)
     .await?;
 

@@ -20,17 +20,18 @@ import { Plugin } from "@opencode/plugin"
 const BASE_URL = (process.env.AGENT_TASKS_URL ?? "http://localhost:3000").replace(/\/$/, "")
 const TOKEN = process.env.AGENT_TASKS_TOKEN ?? ""
 
-async function fetchWorkPrompt(ctx: any): Promise<string> {
+async function fetchWorkPrompt(ctx: any, projectId?: string, projectName?: string): Promise<string> {
+  let prompt = "";
   try {
     const resp = await fetch(`${BASE_URL}/api/plugin/config`, {
       headers: { Authorization: `Bearer ${TOKEN}` }
     });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json();
-    return data.work_prompt || "";
+    prompt = data.work_prompt || "";
   } catch (e) {
     console.error("Failed to fetch work prompt:", e);
-    return [
+    prompt = [
       "Work autonomously from the Agent Tasks board. Do not ask the user for a prompt.",
       "Use the `agent_tasks` MCP tools:",
       "1. Call `list_projects` to see every project this token can access.",
@@ -41,6 +42,10 @@ async function fetchWorkPrompt(ctx: any): Promise<string> {
       "6. When finished, call `complete_task` and add a final summary comment.",
     ].join("\n");
   }
+  if (projectId) {
+    prompt += `\n\nThis OpenCode session is assigned to project "${projectName || projectId}" (project_id: "${projectId}"). Pass project_id="${projectId}" to every Agent Tasks tool so you work only on this board.`;
+  }
+  return prompt;
 }
 
 export default Plugin.define({
@@ -79,6 +84,7 @@ export default Plugin.define({
     // Sessions assigned to a board are polled for Start signals.
     const stored = await ctx.storage.get("assigned_sessions")
     const watched = new Set(Array.isArray(stored) ? stored : [])
+    const assignedProjects = new Map<string, { id: string; name: string }>()
     const persist = async () => {
       await ctx.storage.set("assigned_sessions", Array.from(watched))
     }
@@ -91,8 +97,11 @@ export default Plugin.define({
           })
           if (!resp.ok) continue
           const data = await resp.json()
+          if (data.assigned && data.project_id) {
+            assignedProjects.set(sessionID, { id: data.project_id, name: data.project_name })
+          }
           if (data.pending_start) {
-            const prompt = await fetchWorkPrompt(ctx)
+            const prompt = await fetchWorkPrompt(ctx, data.project_id, data.project_name)
             await ctx.session.prompt({ sessionID, text: prompt })
           }
         } catch (error) {
@@ -107,7 +116,8 @@ export default Plugin.define({
         name: "next-task",
         description: "Claim the next task from the Agent Tasks board and start working",
         execute: async ({ sessionID, prompt, delivery }) => {
-          const workPrompt = await fetchWorkPrompt(ctx)
+          const target = assignedProjects.get(sessionID)
+          const workPrompt = await fetchWorkPrompt(ctx, target?.id, target?.name)
           await ctx.session.prompt({
             ...prompt,
             sessionID,
@@ -132,10 +142,11 @@ export default Plugin.define({
             if (!resp.ok) throw new Error(data.error || data.message || `HTTP ${resp.status}`)
             if (data.assigned) {
               watched.add(sessionID)
+              assignedProjects.set(sessionID, { id: data.project_id, name: data.project_name })
               await persist()
               await ctx.session.synthetic({
                 sessionID,
-                text: `✅ This session is assigned to project "${data.project_name}". The Start button on the board can now wake it. Run /next-task to claim work now.`,
+                text: `✅ This session is assigned to project "${data.project_name}". You can switch it any time with /agent-tasks-assign <project>. The Start button on the board can now wake it.`,
               })
             } else {
               const list = (data.projects || []).map((p) => `- ${p.name} (${p.id})`).join("\n")

@@ -314,7 +314,7 @@ impl From<AgentRow> for Agent {
     }
 }
 
-fn compute_agent_status(last_used: Option<&str>, revoked: bool) -> String {
+pub fn compute_agent_status(last_used: Option<&str>, revoked: bool) -> String {
     if revoked {
         return "revoked".to_string();
     }
@@ -361,6 +361,11 @@ pub struct AgentPermissions {
     pub complete_tasks: bool,
     #[serde(default = "no")]
     pub delete_tasks: bool,
+    /// Project agents are account-wide by default: their token follows the
+    /// owning user's project access and each OpenCode session picks the board
+    /// it works on. Set this to keep a bot locked to its home project.
+    #[serde(default)]
+    pub restricted: bool,
 }
 
 impl Default for AgentPermissions {
@@ -374,6 +379,7 @@ impl Default for AgentPermissions {
             ask_questions: true,
             complete_tasks: true,
             delete_tasks: false,
+            restricted: false,
         }
     }
 }

@@ -118,6 +118,47 @@ pub async fn create_project(
     Ok(Json(json!({ "id": id, "name": name })))
 }
 
+async fn sessions_for_project(
+    pool: &sqlx::SqlitePool,
+    id: &str,
+) -> AppResult<Vec<serde_json::Value>> {
+    let rows = sqlx::query_as::<_, (String, String, String, String)>(
+        r#"SELECT s.session_id, s.agent_kind, s.updated_at,
+                  COALESCE(a.name, w.name, 'OpenCode session') AS agent_name
+           FROM agent_sessions s
+           LEFT JOIN agents a ON s.agent_kind = 'project' AND a.id = s.agent_id
+           LEFT JOIN workspace_agents w ON s.agent_kind = 'workspace' AND w.id = s.agent_id
+           WHERE s.project_id = ?
+           ORDER BY s.updated_at DESC"#,
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(session_id, agent_kind, updated_at, agent_name)| {
+            let status = crate::models::compute_agent_status(Some(&updated_at), false);
+            json!({
+                "session_id": session_id,
+                "agent_kind": agent_kind,
+                "agent_name": agent_name,
+                "status": status,
+                "updated_at": updated_at,
+            })
+        })
+        .collect())
+}
+
+pub async fn get_project_sessions(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path(id): Path<String>,
+) -> AppResult<Json<serde_json::Value>> {
+    require_project_access(&state.pool, &id, &user).await?;
+    let sessions = sessions_for_project(&state.pool, &id).await?;
+    Ok(Json(json!({ "sessions": sessions })))
+}
+
 pub async fn get_project(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
@@ -176,6 +217,8 @@ pub async fn get_project(
     .fetch_all(&state.pool)
     .await?;
 
+    let sessions = sessions_for_project(&state.pool, &id).await?;
+
     Ok(Json(json!({
         "project": project,
         "role": role,
@@ -183,6 +226,7 @@ pub async fn get_project(
         "lists": lists,
         "tasks": tasks,
         "agents": agents,
+        "sessions": sessions,
         "activities": activities,
         "open_questions": open_questions,
     })))
