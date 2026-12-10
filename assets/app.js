@@ -271,7 +271,7 @@ async function refreshAgentStatus() {
         current.replaceWith(holder.firstElementChild);
       }
     };
-    replacePanel('agent-status-panel', agentStatusPanelHtml(project.agents, project.tasks, canManage));
+    replacePanel('agent-status-panel', agentStatusPanelHtml(project.agents, project.tasks, canManage, project.project.name));
     replacePanel('session-status-panel', sessionStatusPanelHtml(project.sessions || [], canManage));
   } catch { /* ignore */ }
 }
@@ -515,7 +515,7 @@ function taskCard(task, project) {
   </div>`;
 }
 
-function agentStatusPanelHtml(agents, tasks, canManage) {
+function agentStatusPanelHtml(agents, tasks, canManage, projectName = '') {
   if (!agents.length) return '';
   const agentTaskCounts = new Map();
   for (const task of tasks) {
@@ -549,7 +549,7 @@ function agentStatusPanelHtml(agents, tasks, canManage) {
         ${assignedCount > 0 ? `<span class="agent-task-count">${assignedCount} task${assignedCount > 1 ? 's' : ''}</span>` : ''}
         ${canStart
           ? `<button class="btn btn-sm btn-primary agent-start-btn" type="button" data-action="start-agent-task" data-agent="${esc(agent.name)}">${icon('play')} Start</button>`
-          : (canManage && status !== 'revoked' ? `<span class="agent-hint">Run <code>/${esc(assignCmd)}</code> in OpenCode</span>` : '')}
+          : (canManage && status !== 'revoked' ? `<span class="agent-bind-line"><code>/${esc(assignCmd)} ${esc(projectName)}</code><button class="btn btn-xs" type="button" data-action="copy-text" data-text="/${esc(assignCmd)} ${esc(projectName)}">${icon('copy')}</button></span>` : '')}
       </div>`;
     }).join('')}
   </div>`;
@@ -559,7 +559,7 @@ function sessionStatusPanelHtml(sessions, canManage) {
   if (!sessions.length) {
     return `<div class="agent-status-panel" id="session-status-panel">
       <div class="agent-status-header"><span>${icon('terminal')} Connected sessions</span>
-        ${canManage ? `<span class="agent-hint">Run <code>/agent-tasks-assign &lt;project&gt;</code> in OpenCode to bind a chat here</span>` : ''}
+        ${canManage ? `<span class="agent-hint">Use the <code>/agent-tasks-assign</code> command shown in the Agents panel to bind a chat here.</span>` : ''}
       </div>
     </div>`;
   }
@@ -580,9 +580,14 @@ function sessionStatusPanelHtml(sessions, canManage) {
       return `<div class="agent-status-row">
         <span class="status-dot ${statusClass}" title="${statusLabel}"></span>
         <span class="status-label">${statusLabel}</span>
-        <span class="agent-name">${esc(session.agent_name)}</span>
-        <span class="agent-meta mono">${esc(session.session_id.slice(0, 12))}…</span>
-        ${canManage ? `<button class="btn btn-sm btn-primary agent-start-btn" type="button" data-action="start-session" data-session="${esc(session.session_id)}">${icon('play')} Start</button>` : ''}
+        <div class="session-main">
+          <div class="agent-name">${esc(session.agent_name)}</div>
+          <div class="session-id"><code>${esc(session.session_id.slice(0, 18))}…</code><button class="btn btn-xs" type="button" data-action="copy-text" data-text="${esc(session.session_id)}">${icon('copy')}</button></div>
+        </div>
+        ${canManage ? `<div class="agent-actions">
+          <button class="btn btn-sm btn-primary agent-start-btn" type="button" data-action="start-session" data-session="${esc(session.session_id)}">${icon('play')} Start</button>
+          <button class="btn btn-sm btn-danger" type="button" data-action="detach-session" data-session="${esc(session.session_id)}" title="Unbind this chat from the project">Unbind</button>
+        </div>` : ''}
       </div>`;
     }).join('')}
   </div>`;
@@ -621,7 +626,7 @@ function renderProjectView() {
   }).join('');
 
   // Build agent status panel - show all project agents with real-time status
-  const agentStatusPanel = agentStatusPanelHtml(project.agents, project.tasks, canManage);
+  const agentStatusPanel = agentStatusPanelHtml(project.agents, project.tasks, canManage, project.project.name);
   const sessionStatusPanel = sessionStatusPanelHtml(project.sessions || [], canManage);
 
   const content = `<div class="content">
@@ -808,16 +813,22 @@ function openAgentsModal() {
     const hasSession = !!agent.session_status;
     const canStart = hasSession && status !== 'revoked';
     const assignCmd = agent.assign_command || agent.plugin_command;
-    const home = agent.project_id !== project.project.id ? ` · from ${agent.project_name}` : '';
+    const isAway = agent.project_id !== project.project.id;
     return `<div class="agent-modal-row">
       <span class="status-dot ${statusClass}" title="${statusLabel}"></span>
-      <span class="agent-name">${esc(agent.name)}</span>
-      <span class="agent-meta">${esc(agent.token_prefix)} · ${esc(permissionsSummary(agent.permissions))}${esc(home)}</span>
-      ${assignedCount > 0 ? `<span class="agent-task-count">${assignedCount} task${assignedCount > 1 ? 's' : ''}</span>` : ''}
+      <div class="agent-main">
+        <div class="agent-name-line">
+          <span class="agent-name">${esc(agent.name)}</span>
+          ${isAway ? `<span class="agent-from">from ${esc(agent.project_name)}</span>` : ''}
+          ${assignedCount > 0 ? `<span class="agent-task-count">${assignedCount} task${assignedCount > 1 ? 's' : ''}</span>` : ''}
+        </div>
+        <div class="agent-meta">${esc(agent.token_prefix)} · ${esc(permissionsSummary(agent.permissions))}</div>
+        ${!canStart && !agent.revoked ? `<div class="agent-bind"><span class="muted tiny">Bind this chat:</span><code>/${esc(assignCmd)} ${esc(project.project.name)}</code><button class="btn btn-xs" type="button" data-action="copy-text" data-text="/${esc(assignCmd)} ${esc(project.project.name)}">${icon('copy')} Copy</button></div>` : ''}
+      </div>
       ${canManage ? `<div class="agent-actions">
         <button class="btn btn-sm" type="button" data-action="edit-agent" data-id="${esc(agent.id)}">${icon('settings')}</button>
         ${agent.revoked ? '' : `<button class="btn btn-sm" type="button" data-action="rotate-agent-confirm" data-id="${esc(agent.id)}">${icon('key')}</button>
-        ${canStart ? `<button class="btn btn-sm btn-primary" type="button" data-action="start-agent-task" data-agent="${esc(agent.name)}">${icon('play')} Start</button>` : `<span class="agent-hint">Run <code>/${esc(assignCmd)}</code></span>`}
+        ${canStart ? `<button class="btn btn-sm btn-primary" type="button" data-action="start-agent-task" data-agent="${esc(agent.name)}">${icon('play')} Start</button>` : ''}
         <button class="btn btn-sm btn-danger" type="button" data-action="revoke-agent" data-id="${esc(agent.id)}">${icon('trash')}</button>`}
       </div>` : ''}
     </div>`;
@@ -1585,6 +1596,24 @@ async function handleAction(action, dataset) {
       try { await navigator.clipboard.writeText(dataset.token || ''); toast('Token copied', 'success'); }
       catch { toast('Copy failed — select the token manually', 'error'); }
       break;
+    case 'copy-text':
+      try { await navigator.clipboard.writeText(dataset.text || ''); toast('Copied to clipboard', 'success'); }
+      catch { toast('Copy failed — select the text manually', 'error'); }
+      break;
+    case 'detach-session': {
+      const projectId = state.projectData?.project.id;
+      const sessionId = dataset.session;
+      if (!projectId || !sessionId) return;
+      try {
+        await api(`/projects/${projectId}/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
+        toast('Session unbound from this project', 'success');
+        await loadProject(projectId);
+        renderProjectView();
+      } catch (error) {
+        toast(error.message, 'error');
+      }
+      break;
+    }
     case 'unblock-task': {
       const task = state.taskData.task;
       const normal = state.projectData.lists.find((list) => list.kind === 'normal');

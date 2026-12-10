@@ -94,18 +94,28 @@ async fn normalize_member_id(
 async fn normalize_agent_id(
     pool: &sqlx::SqlitePool,
     project_id: &str,
+    user_id: &str,
     agent_id: &str,
 ) -> AppResult<String> {
-    let count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM agents WHERE id = ? AND project_id = ? AND revoked = 0",
+    let row: Option<(String, Option<String>, String, bool)> = sqlx::query_as(
+        "SELECT project_id, created_by, permissions, revoked FROM agents WHERE id = ?",
     )
     .bind(agent_id)
-    .bind(project_id)
-    .fetch_one(pool)
+    .fetch_optional(pool)
     .await?;
-    if count == 0 {
+    let Some((home_project, owner_id, permissions, revoked)) = row else {
         return Err(AppError::bad_request(
             "That agent does not belong to this project",
+        ));
+    };
+    let restricted = serde_json::from_str::<serde_json::Value>(&permissions)
+        .ok()
+        .and_then(|value| value.get("restricted").and_then(|flag| flag.as_bool()))
+        .unwrap_or(false);
+    let own_account_wide = owner_id.as_deref() == Some(user_id) && !restricted;
+    if revoked || (home_project != project_id && !own_account_wide) {
+        return Err(AppError::bad_request(
+            "That agent cannot be used on this project",
         ));
     }
     Ok(agent_id.to_string())
@@ -309,7 +319,7 @@ pub async fn update_task(
     if let Some(agent) = &body.assignee_agent_id {
         let value = match agent {
             Some(value) if !value.is_empty() => {
-                Some(normalize_agent_id(&state.pool, &existing.project_id, value).await?)
+                Some(normalize_agent_id(&state.pool, &existing.project_id, &user.id, value).await?)
             }
             _ => None,
         };

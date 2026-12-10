@@ -261,6 +261,23 @@ pub async fn assign_session(
     })))
 }
 
+pub async fn detach_session(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path((project_id, session_id)): Path<(String, String)>,
+) -> AppResult<Json<serde_json::Value>> {
+    require_project_manage(&state.pool, &project_id, &user).await?;
+    let result = sqlx::query("DELETE FROM agent_sessions WHERE project_id = ? AND session_id = ?")
+        .bind(&project_id)
+        .bind(&session_id)
+        .execute(&state.pool)
+        .await?;
+    Ok(Json(json!({
+        "detached": result.rows_affected() > 0,
+        "session_id": session_id,
+    })))
+}
+
 pub async fn poll_session(
     State(state): State<AppState>,
     headers: HeaderMap,

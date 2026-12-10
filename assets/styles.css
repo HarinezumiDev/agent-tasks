@@ -305,24 +305,41 @@ h3 { font-size: 13px; font-weight: 500; }
 .agent-status-panel { background: var(--bg-soft); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px; margin-top: 8px; }
 .agent-status-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
 .agent-status-header .btn { height: 22px; padding: 0 10px; font-size: 10.5px; border-radius: 4px; margin-left: auto; }
+.agent-status-header > span:first-child { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.agent-status-header .icon { width: 14px; height: 14px; flex: none; }
 .agent-status-header .status-legend { display: flex; gap: 10px; font-size: 10px; color: var(--muted); }
 .agent-status-header .legend-item { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
-.agent-status-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid var(--border); font-size: 12px; }
+.agent-status-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 5px 0; border-top: 1px solid var(--border); font-size: 12px; min-width: 0; }
 .agent-status-row:first-child { border-top: 0; padding-top: 0; }
-.agent-status-row .status-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); min-width: 44px; text-align: right; }
-.agent-status-row .agent-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agent-status-row .status-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); min-width: 44px; text-align: right; flex: none; }
+.agent-status-row .agent-name { flex: 1 1 120px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .agent-status-row .agent-task-count { font-size: 10.5px; color: var(--accent); background: var(--accent-soft); padding: 1px 6px; border-radius: 999px; white-space: nowrap; }
-.agent-status-row .agent-hint { font-size: 10px; color: var(--muted); font-family: var(--mono); white-space: nowrap; }
+.agent-status-row .agent-hint { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; max-width: 100%; font-size: 10px; color: var(--muted); font-family: var(--mono); white-space: normal; overflow-wrap: anywhere; }
+.agent-status-row .agent-hint code { overflow-wrap: anywhere; word-break: break-all; }
+.agent-status-row .agent-meta { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.agent-status-row .agent-actions { display: flex; gap: 4px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
+.agent-status-row .agent-bind-line { flex: 1 1 100%; display: flex; align-items: center; gap: 5px; min-width: 0; }
+.agent-status-row .agent-bind-line code { flex: 1; min-width: 0; font-family: var(--mono); font-size: 10px; color: var(--muted); background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; overflow-wrap: anywhere; word-break: break-all; }
+.agent-status-row .session-main { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; gap: 2px; align-self: center; }
+.agent-status-row .session-main .agent-name { flex: none; }
+.agent-status-row .session-main .session-id { flex: none; }
+.agent-status-row .session-id { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.agent-status-row .session-id code { font-family: var(--mono); font-size: 10px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* Agent Modal Row - compact */
-.agent-modal-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--border); }
+/* Agent Modal Row - wraps instead of overflowing */
+.agent-modal-row { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); min-width: 0; }
 .agent-modal-row:first-child { border-top: 0; padding-top: 0; }
-.agent-modal-row .status-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; border: 2px solid var(--bg); box-shadow: 0 0 0 1px var(--border); }
-.agent-modal-row .agent-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
-.agent-modal-row .agent-meta { font-size: 10.5px; color: var(--faint); white-space: nowrap; }
+.agent-modal-row .status-dot { margin-top: 4px; }
+.agent-modal-row .agent-main { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.agent-modal-row .agent-name-line { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.agent-modal-row .agent-name { font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
+.agent-modal-row .agent-from { font-size: 10px; color: var(--faint); border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; white-space: nowrap; }
+.agent-modal-row .agent-meta { font-size: 10.5px; color: var(--faint); white-space: normal; overflow-wrap: anywhere; min-width: 0; }
 .agent-modal-row .agent-task-count { font-size: 10.5px; color: var(--accent); background: var(--accent-soft); padding: 1px 6px; border-radius: 999px; white-space: nowrap; }
-.agent-modal-row .agent-actions { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; align-items: center; }
-.agent-modal-row .agent-hint { font-size: 10px; color: var(--muted); font-family: var(--mono); white-space: nowrap; }
+.agent-modal-row .agent-actions { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; align-items: center; flex: none; max-width: 100%; }
+.agent-modal-row .agent-bind { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 3px; min-width: 0; }
+.agent-modal-row .agent-bind code { font-family: var(--mono); font-size: 10.5px; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 2px 6px; overflow-wrap: anywhere; word-break: break-all; }
+.agent-modal-row .agent-hint { font-size: 10px; color: var(--muted); font-family: var(--mono); white-space: normal; overflow-wrap: anywhere; }
 
 /* Status Dots */
 .status-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; border: 2px solid var(--bg); box-shadow: 0 0 0 1px var(--border); }
